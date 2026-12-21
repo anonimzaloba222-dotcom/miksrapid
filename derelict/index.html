@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DERELICT</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<link rel="icon" href="data:,">
+<style>
+  :root{--sl:env(safe-area-inset-left,0px);--sr:env(safe-area-inset-right,0px);--st:env(safe-area-inset-top,0px);--sb:env(safe-area-inset-bottom,0px)}
+  html,body{margin:0;width:100%;height:100%;background:#000;overflow:hidden;overscroll-behavior:none;color:#d8d2c6;font:13px/1.4 ui-monospace,Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+  canvas{position:fixed;left:0;top:0;width:100%;height:100%;display:block;touch-action:none}
+  #hud{position:fixed;inset:0;pointer-events:none;text-shadow:0 0 2px #000,1px 1px 0 #000;letter-spacing:.06em;display:none}
+  #hud .tl{position:absolute;left:calc(3vw + var(--sl));top:calc(3vh + var(--st));font-size:14px}
+  #hud .tr{position:absolute;right:calc(3vw + var(--sr));top:calc(3vh + var(--st));text-align:right;font-size:14px}
+  #hud .bl{position:absolute;left:calc(3vw + var(--sl));bottom:calc(2vh + var(--sb));opacity:.6;font-size:11px}
+  #rec{display:inline-block;width:11px;height:11px;border-radius:50%;background:#e8231c;margin-right:8px;animation:blink 1.4s steps(1) infinite}
+  @keyframes blink{50%{opacity:.15}}
+  #msg{position:absolute;left:50%;bottom:9vh;transform:translateX(-50%);opacity:0;transition:opacity .4s}
+  #touch{position:fixed;inset:0;pointer-events:none;display:none;touch-action:none}
+  #touch button{pointer-events:auto;touch-action:none;position:absolute;width:62px;height:62px;border-radius:50%;border:1px solid #ffffff55;background:#00000055;color:#eee;font:11px ui-monospace,monospace;letter-spacing:.08em;padding:0}
+  #touch button.on{background:#e8a951aa;color:#140d05}
+  #bRun{right:calc(22px + var(--sr));bottom:calc(30px + var(--sb))}
+  #bCrouch{right:calc(100px + var(--sr));bottom:calc(14px + var(--sb))}
+  #bTorch{right:calc(16px + var(--sr));bottom:calc(108px + var(--sb))}
+  #touch button.small{width:44px;height:44px;top:calc(56px + var(--st));font-size:9px}
+  #bPause{right:calc(14px + var(--sr))}
+  #bFull{right:calc(66px + var(--sr))}
+  #bCam{right:calc(118px + var(--sr))}
+  #stick,#knob{position:absolute;border-radius:50%;pointer-events:none;transform:translate(-50%,-50%)}
+  #stick{width:120px;height:120px;border:1px solid #ffffff44;background:#00000030;left:calc(90px + var(--sl));top:calc(100% - 90px - var(--sb));opacity:.55}
+  #knob{width:52px;height:52px;background:#ffffff55;left:50%;top:50%}
+  #start{position:fixed;inset:0;overflow:auto;display:flex;background:radial-gradient(120% 90% at 30% 40%,#2a1d10 0%,#0b0806 55%,#000 100%);transition:opacity .8s;z-index:5;padding:var(--st) var(--sr) var(--sb) var(--sl)}
+  #start.hidden{opacity:0;pointer-events:none}
+  #start.paused{background:rgba(0,0,0,.5)}
+  .card{max-width:620px;padding:16px 24px;margin:auto}
+  h1{font:700 52px/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:.28em;margin:0 0 6px;color:#f2e6cf}
+  .sub{opacity:.6;margin-bottom:18px}
+  #bar{height:2px;background:#ffffff1c;margin:12px 0}
+  #bar i{display:block;height:100%;width:0;background:#e8a951;transition:width .2s}
+  #go{font:inherit;letter-spacing:.2em;background:#e8a951;color:#140d05;border:0;padding:12px 30px;cursor:pointer}
+  #go:disabled{opacity:.25;cursor:default}
+  kbd{border:1px solid #ffffff44;border-radius:3px;padding:0 5px}
+  .keys{margin-top:18px;opacity:.7;font-size:12px;line-height:2}
+  .touchhelp{display:none}
+  body.touch #hud .bl{left:50%;transform:translateX(-50%);white-space:nowrap}
+  body.touch .keys.desktop{display:none}
+  body.touch .touchhelp{display:block}
+  #err{color:#ff8a70;white-space:pre-wrap}
+  #rotate{display:none;position:fixed;inset:0;z-index:9;background:#000;align-items:center;justify-content:center;text-align:center;letter-spacing:.2em}
+  @media (orientation:portrait){body.touch:not(.qa) #rotate{display:flex}}
+  @media (max-height:500px){h1{font-size:34px}.card{padding:10px 20px}.sub{margin-bottom:8px}.keys{margin-top:10px;line-height:1.7}
+    #hud .tl,#hud .tr{font-size:11px}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">
+  <div class="tl"><span id="rec"></span>REC <span id="dur">00:00:00</span></div>
+  <div class="tr"><div id="stamp"></div><div>VIGIL BWC-7 &nbsp;UNIT X81-0427</div></div>
+  <div class="bl" id="info"></div>
+  <div id="msg"></div>
+</div>
+<div id="touch">
+  <div id="stick"><div id="knob"></div></div>
+  <button id="bRun">RUN</button><button id="bCrouch">CROUCH</button><button id="bTorch">TORCH</button>
+  <button id="bCam" class="small">CAM</button><button id="bFull" class="small">FULL</button><button id="bPause" class="small">II</button>
+</div>
+<div id="start">
+  <div class="card">
+    <h1>DERELICT</h1>
+    <div class="sub">Body camera recording. Unit X81-0427. Golden hour.</div>
+    <div id="status">loading…</div>
+    <div id="bar"><i></i></div>
+    <div id="err"></div>
+    <button id="go" disabled>ENTER</button>
+    <div class="keys desktop">
+      <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> walk &nbsp; <kbd>Shift</kbd> run &nbsp; <kbd>C</kbd> crouch &nbsp; <kbd>F</kbd> torch &nbsp; mouse look<br>
+      <kbd>B</kbd> body cam effect &nbsp; <kbd>Q</kbd> quality &nbsp; <kbd>M</kbd> sound &nbsp; <kbd>H</kbd> overlay &nbsp; <kbd>Esc</kbd> pause<br>
+      Headphones recommended.
+    </div>
+    <div class="keys touchhelp">Left thumb walks (push to the rim to run). Right thumb looks.<br>Play in landscape. Headphones recommended.</div>
+  </div>
+</div>
+<div id="rotate">ROTATE YOUR PHONE<br>TO LANDSCAPE</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
