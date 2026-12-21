@@ -157,7 +157,7 @@ async function boot() {
   const t0 = Date.UTC(2026, 9, 14, 17, 41, 8);
   let recorded = 0, stampSec = -1;
   const hud = (dt, fps) => {
-    recorded += dt;
+    recorded += Math.max(0, dt);
     const sec = Math.floor(recorded);
     if (sec === stampSec) return;
     stampSec = sec;

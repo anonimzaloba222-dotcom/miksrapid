@@ -33,7 +33,7 @@ export class Renderer {
     this.reset = true;
     this.scale = 1;
     this.debug = 0;
-    this.density = 0.035;   // airborne dust, per metre
+    this.density = 0.018;   // airborne dust, per metre
     this.fsVao = gl.createVertexArray();
     this.layerFlags = new Int32Array(32);
     (M.materials || LAYER_ORDER).forEach((n, i) => { if (i < 32 && DAMP_LAYERS.includes(n)) this.layerFlags[i] = 1; });

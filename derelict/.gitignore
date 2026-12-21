@@ -1,3 +1,7 @@
 assets_src/
 __pycache__/
 *.blend
+*.keystore
+*.apk
+*.idsig
+assets/
