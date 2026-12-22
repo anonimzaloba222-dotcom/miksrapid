@@ -208,14 +208,13 @@ async function boot() {
     if (!view && !paused) sound.update(elapsed, { exertion: player.exertion, breathPhase: player.breath, yaw: player.camYaw, turnRate: player.yawRate });
     if (!paused) hud(dt, 1000 / frameMs); else if (stampSec < 0) hud(0);
 
-    // adaptive resolution: 60 fps on desktop, 30 fps on phones (sharpness matters more there)
+    // adaptive resolution, aiming at 60 fps
     if (!view && !fixedScale && !software && !paused && shown > 30) {
       frameMs += (raw - frameMs) * 0.05;
       if (now > adaptAt) {
         const min = renderer.quality.minScale;
-        const slow = isTouch ? 37 : 19.5, fast = isTouch ? 31 : 17.2;
-        if (frameMs > slow && renderer.scale > min) { renderer.scale = Math.max(min, renderer.scale - 0.08); adaptAt = now + 800; }
-        else if (frameMs < fast && renderer.scale < 1) { renderer.scale = Math.min(1, renderer.scale + 0.05); adaptAt = now + 3000; }
+        if (frameMs > 19.5 && renderer.scale > min) { renderer.scale = Math.max(min, renderer.scale - 0.08); adaptAt = now + 800; }
+        else if (frameMs < 17.2 && renderer.scale < 1) { renderer.scale = Math.min(1, renderer.scale + 0.05); adaptAt = now + 3000; }
       }
     }
     if (view && shown >= settle) {
