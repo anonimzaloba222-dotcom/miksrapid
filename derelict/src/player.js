@@ -13,6 +13,9 @@ export class Player {
     this.touchRun = false;
     this.stickRun = false;
     this.touchCrouch = false;
+    this.stride = 0;      // length of one step, set by the character's gait
+    this.runTime = 0;
+    this.jumped = false;
     this.reset();
   }
 
@@ -32,6 +35,13 @@ export class Player {
     this.yawRate = 0;
     this.grounded = true;
     this.torch = false;
+  }
+
+  jump() {
+    if (!this.grounded || this.height < 1.55) return;
+    this.vel[1] = 3.1;
+    this.grounded = false;
+    this.jumped = true;
   }
 
   look(dx, dy) {
@@ -93,7 +103,9 @@ export class Player {
     const want = crouch ? CROUCH : STAND;
     if (want < this.height || this.ceilingClear(want)) this.height += (want - this.height) * Math.min(1, dt * 7);
     const run = (this.touchRun || this.stickRun || k.has('ShiftLeft') || k.has('ShiftRight')) && !crouch && mz > 0.1;
-    const speed = crouch ? 0.85 : run ? 3.6 : 1.55;
+    // running starts as a jog and opens up into a sprint
+    this.runTime = run ? this.runTime + dt : 0;
+    const speed = crouch ? 0.93 : run ? (this.runTime > 1.4 ? 4.4 : 3.0) : mz < -0.1 ? 1.0 : Math.abs(mx) > Math.abs(mz) ? 1.4 : 1.45;
 
     const sy = Math.sin(this.yaw), cy = Math.cos(this.yaw);
     const tx = (-sy * mz + cy * mx) * speed, tz = (-cy * mz - sy * mx) * speed;
@@ -127,7 +139,7 @@ export class Player {
 
     // rig
     const moved = Math.hypot(p[0] - ox, p[2] - oz) / Math.max(dt, 1e-4);
-    const stride = run ? 1.05 : crouch ? 0.55 : 0.72;
+    const stride = this.stride || (run ? 1.05 : crouch ? 0.55 : 0.72);
     const prevStep = Math.floor(this.phase / Math.PI);
     this.phase += moved * dt / stride * Math.PI;
     this.bobAmp += ((this.grounded ? clamp(moved / 1.55, 0, 1.8) : 0) - this.bobAmp) * Math.min(1, dt * 6);

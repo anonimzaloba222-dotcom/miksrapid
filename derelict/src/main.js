@@ -5,6 +5,8 @@ import { Renderer, QUALITY, LAYER_ORDER } from './renderer.js';
 import { Player } from './player.js';
 import { bindInput, lock, enterFullscreen } from './input.js';
 import { Sound } from './audio.js';
+import { loadCharacter } from './character.js';
+import { makeThirdPerson } from './thirdperson.js';
 import { buildSurfaceMap } from './surfaces.js';
 
 const $ = id => document.getElementById(id);
@@ -88,6 +90,15 @@ async function boot() {
   const player = new Player(M.colliders, M.spawn, (p, force) => sound.footstep(surfaceAt(p[0], p[1], p[2]), force));
   const out = setupOutput(gl);
 
+  $('status').textContent = 'loading survivor…';
+  let character = null;
+  try {
+    character = await loadCharacter(gl, base + 'char/', isTouch ? 1024 : 2048);
+  } catch (e) { console.error('character:', e); }
+  renderer.character = character;
+  const thirdPerson = makeThirdPerson(player);
+  let third = (params.get('view') || localStorage.getItem('derelict-view') || 'third') !== 'first';
+
   let bodycam = params.get('bodycam') !== '0';
   let hudOn = params.get('hud') !== '0';
   let started = false, paused = true;
@@ -157,6 +168,12 @@ async function boot() {
       renderer.setQuality(quality);
       toast(`quality ${quality}`);
     }
+    if (code === 'Space' && !paused) player.jump();
+    if (code === 'KeyV' && character) {
+      third = !third; renderer.reset = true;
+      try { localStorage.setItem('derelict-view', third ? 'third' : 'first'); } catch { /* storage disabled */ }
+      toast(third ? 'third person' : 'first person');
+    }
     if (code === 'KeyF') { player.torch = !player.torch; sound.ctx && sound.burst({ dur: 0.015, f: 3500, q: 6, gain: 0.2 }); }
     if (code === 'KeyM') { sound.setMuted(!sound.muted); toast(sound.muted ? 'sound off' : 'sound on'); }
     if (code === 'KeyH') { hudOn = !hudOn; showOverlays(); }
@@ -192,9 +209,16 @@ async function boot() {
   if (view) { $('start').style.display = 'none'; paused = false; showOverlays(); } else setPaused(true);
   resize();
 
+  // fixed QA views show the survivor only when placed with ?char=x,y,z,yaw
+  if (character && view && params.has('char')) {
+    const [x, y, z, yaw = 0] = params.get('char').split(',').map(Number);
+    Object.assign(player, { pos: [x, y, z], smoothY: y, yaw, grounded: true });
+    character.yaw = yaw;
+    for (let i = 0; i < 40; i++) character.update(1 / 30, player, false);
+  } else if (view) renderer.character = null;
   const settle = +(params.get('frames') || 24);
   let fpsCap = 60, ceiling = 1, nextAt = 0, last = performance.now(), frameMs = 16.7, adaptAt = 0, shown = 0, elapsed = 0, titleFrames = 0;
-  window.__app = { renderer, player, assets, out, gpu, toast };
+  window.__app = { renderer, player, assets, out, gpu, toast, character };
 
   let autoRes = true;
   const bias = out.exposureBias;
@@ -227,6 +251,15 @@ async function boot() {
     } else {
       if (!paused) player.update(dt);
       cam = player.camera(bodycam);
+      if (character) {
+        character.update(paused ? 0 : dt, player, !third);
+        player.stride = character.stride;
+        cam.bodycam = bodycam;
+        if (third) cam = thirdPerson(cam, dt);
+        else cam.firstPerson = true;
+        // backed into a corner the camera sits inside the head: drop it
+        if (cam.tooClose) cam.firstPerson = true;
+      }
     }
     elapsed += dt;
     cam.bodycam = bodycam;

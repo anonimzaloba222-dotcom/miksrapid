@@ -82,6 +82,8 @@ export function bindInput({ canvas, player, onKey, onLockChange, onTouchStart, i
   button('bCrouch', el => { player.touchCrouch = !player.touchCrouch; el.classList.toggle('on', player.touchCrouch); });
   button('bTorch', el => { onKey('KeyF'); el.classList.toggle('on', player.torch); });
   button('bCam', () => onKey('KeyB'));
+  button('bJump', () => player.jump());
+  button('bView', () => onKey('KeyV'));
   button('bPause', () => { release(); onKey('Pause'); });
   // fullscreen needs a completed tap (user activation)
   document.getElementById('bFull').addEventListener('click', () => toggleFullscreen());

@@ -61,7 +61,7 @@ void main(){
 }`;
 
 // Value noise read from a small 3D texture: one fetch instead of eight hashes, several times per pixel.
-const TNOISE = `
+export const TNOISE = `
 uniform mediump sampler3D uValue;
 float tnoise(vec3 x){
   vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
@@ -70,7 +70,7 @@ float tnoise(vec3 x){
 #define vnoise tnoise
 `;
 
-const PROBES = `
+export const PROBES = `
 uniform sampler2DArray uProbeSpec;
 uniform sampler2DArray uProbeIrr;
 uniform int uProbeCount;
@@ -106,7 +106,7 @@ vec3 probeIrr(ivec2 id, vec2 w, vec3 n){
 }
 `;
 
-const BRDF = `
+export const BRDF = `
 float D_ggx(float nh, float a){ float a2 = a * a; float d = nh * nh * (a2 - 1.0) + 1.0; return a2 / (PI * d * d); }
 float V_smith(float nv, float nl, float a){ float gv = nl * (nv * (1.0 - a) + a); float gs = nv * (nl * (1.0 - a) + a); return 0.5 / max(gv + gs, 1e-4); }
 vec3 F_schlick(vec3 f0, float vh){ return f0 + (1.0 - f0) * pow(1.0 - vh, 5.0); }
@@ -136,7 +136,29 @@ uniform float uTorch, uDebug;
 #ifdef SUN_BAKED
 uniform sampler2D uSunVis;
 #endif
+// the survivor's own sun shadow and soft contact patches (two feet, one body)
+uniform mediump sampler2DShadow uCharShadow;
+uniform mat4 uCharMat;
+uniform vec4 uBlob[3];
 out vec4 outColor;
+float contactShade(vec3 p){
+  float k = 1.0;
+  for (int i = 0; i < 3; i++) {
+    vec3 d = p - uBlob[i].xyz;
+    if (uBlob[i].w <= 0.0 || d.y < -0.1 || d.y > 0.45) continue;
+    float r = i < 2 ? 0.13 : 0.4;
+    k *= 1.0 - uBlob[i].w * exp(-dot(d.xz, d.xz) / (r * r)) * (1.0 - smoothstep(0.03, 0.4, abs(d.y)));
+  }
+  return k;
+}
+float charShadow(vec3 p){
+  vec4 sp = uCharMat * vec4(p, 1.0);
+  vec3 q = sp.xyz * 0.5 + 0.5;
+  if (any(lessThan(q.xy, vec2(0.01))) || any(greaterThan(q.xy, vec2(0.99))) || q.z < 0.3) return 1.0;
+  float t = 1.5 / float(textureSize(uCharShadow, 0).x), v = 0.0;
+  for (int i = 0; i < 4; i++) v += textureLod(uCharShadow, vec3(q.xy + (vec2(i & 1, i >> 1) * 2.0 - 1.0) * t, min(q.z - 0.002, 0.9999)), 0.0);
+  return v * 0.25;
+}
 
 mat3 cotangent(vec3 N, vec3 p, vec2 uv){
   vec3 dp1 = dFdx(p), dp2 = dFdy(p); vec2 d1 = dFdx(uv), d2 = dFdy(uv);
@@ -219,12 +241,14 @@ void main(){
   float dirTerm = clamp((lum(irrN) + 1e-3) / (lum(irrG) + 1e-3), 0.6, 1.5) * clamp(1.0 + 0.55 * dot(N - Ng, keyDir), 0.55, 1.45);
   vec3 indirectDiff = diffCol * lm * dirTerm * mix(1.0, ao, 0.85);
 
+  float contact = contactShade(vPos);
+  indirectDiff *= contact;
   vec3 R = reflect(-V, N);
   R = normalize(mix(R, N, rough * rough));
   float horizon = clamp(1.0 + 1.2 * dot(R, Ng), 0.0, 1.0);
   float specOcc = clamp(lum(lm) / (lum(irrG) + 1e-3), 0.0, 1.25);
   specOcc *= clamp(pow(nv + ao, exp2(-16.0 * rough - 1.0)) - 1.0 + ao, 0.0, 1.0) * horizon * horizon;
-  vec3 indirectSpec = probeSpec(pid, pw, vPos, R, rough) * envBrdf(f0, rough, nv) * specOcc;
+  vec3 indirectSpec = probeSpec(pid, pw, vPos, R, rough) * envBrdf(f0, rough, nv) * specOcc * contact;
 
   // sun
   vec3 direct = vec3(0.0);
@@ -236,6 +260,7 @@ void main(){
     float vis = sunShadow(vPos, Ng, ign(gl_FragCoord.xy, uFrame) * 6.2831);
 #endif
     vis *= smoothstep(-0.02, 0.06, ngl) * clamp(ao * ao + 2.0 * nl * nl, 0.0, 1.0);
+    if (vis > 0.0) vis *= charShadow(vPos);
     if (vis > 0.0) {
       vec3 H = normalize(V + uSunDir);
       float nh = clamp(dot(N, H), 0.0, 1.0), vh = clamp(dot(V, H), 0.0, 1.0);

@@ -5,6 +5,7 @@ import { perspective, ortho, viewFromBasis, mul, invert, cameraBasis, halton, su
 import { FULLSCREEN_VS } from './shaders/common.js';
 import { SCENE_VS, SCENE_FS, SHADOW_FS, GLASS_FS, SKY_FS, SUNBAKE_VS, SUNBAKE_FS, DILATE_FS } from './shaders/scene.js';
 import * as S from './shaders/screen.js';
+import { CHAR_VS, CHAR_FS, CHAR_DEPTH_VS, CHAR_DEPTH_FS } from './shaders/character.js';
 
 // 'phone' is the default on touch devices: sharp first, cheap effects. 'low' is the fallback. The first four load-time limits only apply when the page is (re)loaded.
 export const QUALITY = {
@@ -18,6 +19,7 @@ export const QUALITY = {
     shadow: 4096, pcf: 24, blocker: 14, vol: 40, ao: 14, motes: 4200, bloom: 7, maxScale: 1.0, minScale: 0.5, maxPixels: 3.0e6, dpr: 1.5, lightPost: false, prefilter: 160 },
 };
 const NEAR = 0.06, FAR = 400;
+const NO_BLOBS = new Float32Array(12);
 const DAMP_LAYERS = ['concrete_floor', 'tile_dirty', 'dirt'];
 export const LAYER_ORDER = ['brick_red', 'brick_painted', 'plaster_peeling', 'plaster_dirty', 'concrete_floor', 'concrete_wall',
   'concrete_ceiling', 'wood_floor', 'wood_planks', 'rust_metal', 'painted_metal', 'fabric_mattress', 'fabric_nylon',
@@ -49,6 +51,8 @@ export class Renderer {
     this.noise = this.makeNoise3D();
     this.dirt = this.makeLensDirt();
     this.buildPrograms(quality);
+    this.character = null;
+    this.makeCharShadow(1);
     this.prefilterProbes();
     this.bakeShadow();
     this.lumT = target(gl, 64, 64, { levels: 7 });
@@ -73,6 +77,8 @@ export class Renderer {
       taa: fs(S.TAA_FS, 'taa'), copy: fs(S.COPY_FS, 'copy'), down: fs(S.DOWN_FS, 'down'), up: fs(S.UP_FS, 'up'),
       lum: fs(S.LUM_FS, 'lum'), adapt: fs(S.ADAPT_FS, 'adapt'), final: fs(S.FINAL_FS, 'final', Q.lightPost ? { LIGHT_POST: 1 } : {}),
       prefilter: fs(S.PREFILTER_FS, 'prefilter'),
+      char: createProgram(gl, CHAR_VS, CHAR_FS, { ...defs, PCF_SAMPLES: Math.min(8, Q.pcf), BLOCKER_SAMPLES: Math.min(6, Q.blocker) }, 'char'),
+      charDepth: createProgram(gl, CHAR_DEPTH_VS, CHAR_DEPTH_FS, {}, 'charDepth'),
       sunBake: createProgram(gl, SUNBAKE_VS, SUNBAKE_FS, { ...defs, PCF_SAMPLES: 16, BLOCKER_SAMPLES: 8 }, 'sunBake'),
       dilate: fs(DILATE_FS, 'dilate'),
     };
@@ -83,6 +89,41 @@ export class Renderer {
     this.bakeShadow();
     this.width = 0; // forces targets to be rebuilt
     this.reset = true;
+  }
+
+  makeCharShadow(res) {
+    const gl = this.gl;
+    if (this.charMap) { gl.deleteTexture(this.charMap.tex); gl.deleteFramebuffer(this.charMap.fb); }
+    gl.activeTexture(gl.TEXTURE10);
+    const tex = texture(gl, { w: res, h: res, internal: gl.DEPTH_COMPONENT24, filter: gl.NEAREST });
+    const fb = framebuffer(gl, null, tex);
+    gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.charMap = { tex, fb, res, mat: new Float32Array(16) };
+  }
+
+  // the survivor seen from the sun, redrawn every frame into a small map that follows them
+  drawCharShadow() {
+    const gl = this.gl, ch = this.character;
+    const res = this.quality.lightPost ? 512 : 1024;
+    if (this.charMap.res !== res) this.makeCharShadow(res);
+    const L = this.sunDir, right = normalize(cross([0, 1, 0], L)), up = cross(L, right);
+    const center = [ch.pos[0], ch.pos[1] + 0.9, ch.pos[2]];
+    this.charMap.mat = mul(ortho(-1.25, 1.25, -1.25, 1.25, -2.5, 2.5), viewFromBasis(center, right, up, L));
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.charMap.fb);
+    gl.viewport(0, 0, res, res);
+    gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
+    gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.clear(gl.DEPTH_BUFFER_BIT);
+    ch.drawDepth(this.prog.charDepth, this.charMap.mat);
+  }
+
+  inView(m, p, r) {
+    for (const [row, sign] of [[0, 1], [0, -1], [1, 1], [1, -1], [2, 1]]) {
+      const a = [0, 1, 2, 3].map(c => m[c * 4 + 3] + sign * m[c * 4 + row]);
+      if (a[0] * p[0] + a[1] * p[1] + a[2] * p[2] + a[3] < -r * Math.hypot(a[0], a[1], a[2])) return false;
+    }
+    return true;
   }
 
   makeValueNoise() {
@@ -320,8 +361,8 @@ export class Renderer {
   camera(cam) {
     const aspect = this.outW / this.outH;
     // keep a wide body-cam field of view on any aspect ratio
-    const tanH = Math.tan((cam.bodycam ? 106 : 90) * Math.PI / 360);
-    let tanV = Math.min(Math.max(tanH / aspect, Math.tan(27 * Math.PI / 180)), Math.tan(44 * Math.PI / 180));
+    const tanH = Math.tan((cam.fov || (cam.bodycam ? 106 : 90)) * Math.PI / 360);
+    let tanV = Math.min(Math.max(tanH / aspect, Math.tan((cam.fov ? 23 : 27) * Math.PI / 180)), Math.tan(44 * Math.PI / 180));
     if (cam.bodycam) tanV *= 1.04;
     const fovy = 2 * Math.atan(tanV);
     const b = cameraBasis(cam.yaw, cam.pitch, cam.roll);
@@ -345,7 +386,8 @@ export class Renderer {
       uAlbedo: 0, uNormalMap: 1, uOrm: 2, uDecals: 3, uLightmap: 4, uProbeSpec: 5, uProbeIrr: 6, uShadow: 7, uShadowRaw: 8, uNoise: 9, uValue: 14, uSunVis: 15,
       uShadowMat: sh.mat, uShadowSize: sh.size, uShadowTexel: sh.texel, uSunTan: 0.022,
       uProbeCount: P.length, uProbePos: pos, uProbeMin: mn, uProbeMax: mx, uLayerFlags: this.layerFlags,
-      uTorch: cam.torch, uTorchPos: add(add(cam.pos, scale(C.b.right, 0.18)), scale(C.b.up, -0.2)), uTorchDir: C.b.fwd,
+      uTorch: cam.torch, uTorchPos: cam.torchPos || add(add(cam.pos, scale(C.b.right, 0.18)), scale(C.b.up, -0.2)), uTorchDir: C.b.fwd,
+      uCharShadow: 10, uCharMat: this.charMap.mat, uBlob: this.character ? this.character.blobs : NO_BLOBS,
       uSkyZenith: M.sky.zenith, uSkyHorizon: M.sky.horizon, uSkyGround: M.sky.ground, uSkyStrength: M.sky.strength,
       uDebug: this.debug, uTime: this.time, uNear: NEAR, uFar: FAR,
     };
@@ -379,14 +421,22 @@ export class Renderer {
     const gl = this.gl, T = this.targets, P = this.prog, Q = this.quality;
     this.time += dt;
     const C = this.camera(cam);
-    const U = this.sceneUniforms(C, cam);
     const prevVP = this.prevViewProj && !this.reset ? this.prevViewProj : C.viewProj;
 
     // unbind last frame's screen textures so nothing is both read and written
     for (let u = 10; u <= 15; u++) bindTex(gl, u, null);
 
+    const ch = this.character;
+    const chMid = ch && [ch.pos[0], ch.pos[1] + 0.9, ch.pos[2]];
+    // nothing is skinned while neither the body nor its shadow can be on screen
+    const chShadow = ch && this.inView(C.viewProj, chMid, 4);
+    const chSeen = chShadow && this.inView(C.viewProj, chMid, 1.3);
+    if (chShadow) this.drawCharShadow();
+    const U = this.sceneUniforms(C, cam);
+
     // 1. geometry
     this.bindSceneTextures();
+    bindTex(gl, 10, this.charMap.tex, gl.TEXTURE_2D, this.cmpSampler);
     gl.bindFramebuffer(gl.FRAMEBUFFER, T.scene.fb);
     gl.viewport(0, 0, T.scene.w, T.scene.h);
     gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL);
@@ -402,6 +452,7 @@ export class Renderer {
     };
     draw('opaque');
     draw('cutout');
+    if (chSeen) ch.draw(P.char.use().set({ ...U, uCharShadow: 10, uFeet: ch.pos[1] }), cam.firstPerson);
     // sky fills what is left
     gl.depthMask(false);
     gl.bindVertexArray(this.fsVao);
