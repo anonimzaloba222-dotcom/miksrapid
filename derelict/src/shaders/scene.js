@@ -60,6 +60,16 @@ void main(){
   outColor = vec4(v);
 }`;
 
+// Value noise read from a small 3D texture: one fetch instead of eight hashes, several times per pixel.
+const TNOISE = `
+uniform mediump sampler3D uValue;
+float tnoise(vec3 x){
+  vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return textureLod(uValue, (i + f + 0.5) / 32.0, 0.0).r;
+}
+#define vnoise tnoise
+`;
+
 const PROBES = `
 uniform sampler2DArray uProbeSpec;
 uniform sampler2DArray uProbeIrr;
@@ -111,6 +121,7 @@ vec3 envBrdf(vec3 f0, float rough, float nv){
 
 export const SCENE_FS = `
 ${COMMON}
+${TNOISE}
 ${SHADOW}
 ${PROBES}
 ${BRDF}
@@ -262,6 +273,7 @@ void main(){
 
 export const GLASS_FS = `
 ${COMMON}
+${TNOISE}
 ${SHADOW}
 ${PROBES}
 ${SKY}

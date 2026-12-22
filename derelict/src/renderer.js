@@ -85,6 +85,20 @@ export class Renderer {
     this.reset = true;
   }
 
+  makeValueNoise() {
+    const gl = this.gl, n = 32, data = new Uint8Array(n * n * n);
+    let seed = 7654321;
+    for (let i = 0; i < data.length; i++) data[i] = (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) >>> 24;
+    const t = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE14);
+    gl.bindTexture(gl.TEXTURE_3D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, n, n, n, 0, gl.RED, gl.UNSIGNED_BYTE, data);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+      [gl.TEXTURE_WRAP_S, gl.REPEAT], [gl.TEXTURE_WRAP_T, gl.REPEAT], [gl.TEXTURE_WRAP_R, gl.REPEAT]]) gl.texParameteri(gl.TEXTURE_3D, k, v);
+    return t;
+  }
+
   makeNoise3D() {
     const gl = this.gl, n = 32, data = new Uint8Array(n * n * n);
     let seed = 1234567;
@@ -326,7 +340,7 @@ export class Renderer {
     P.forEach((p, i) => { pos.set(p.pos, i * 3); mn.set(p.boxMin, i * 3); mx.set(p.boxMax, i * 3); });
     return {
       uViewProj: C.jitViewProj, uCamPos: cam.pos, uSunDir: this.sunDir, uSunE: this.sunE, uFrame: this.frame % 64,
-      uAlbedo: 0, uNormalMap: 1, uOrm: 2, uDecals: 3, uLightmap: 4, uProbeSpec: 5, uProbeIrr: 6, uShadow: 7, uShadowRaw: 8, uNoise: 9, uSunVis: 15,
+      uAlbedo: 0, uNormalMap: 1, uOrm: 2, uDecals: 3, uLightmap: 4, uProbeSpec: 5, uProbeIrr: 6, uShadow: 7, uShadowRaw: 8, uNoise: 9, uValue: 14, uSunVis: 15,
       uShadowMat: sh.mat, uShadowSize: sh.size, uShadowTexel: sh.texel, uSunTan: 0.022,
       uProbeCount: P.length, uProbePos: pos, uProbeMin: mn, uProbeMax: mx, uLayerFlags: this.layerFlags,
       uTorch: cam.torch, uTorchPos: add(add(cam.pos, scale(C.b.right, 0.18)), scale(C.b.up, -0.2)), uTorchDir: C.b.fwd,
@@ -348,6 +362,7 @@ export class Renderer {
     bindTex(gl, 8, this.shadow.tex);
     bindTex(gl, 9, this.noise, gl.TEXTURE_3D);
     if (this.sunVis) bindTex(gl, 15, this.sunVis);
+    bindTex(gl, 14, this.valueNoise ||= this.makeValueNoise(), gl.TEXTURE_3D);
   }
 
   fullscreen(fb, w, h) {

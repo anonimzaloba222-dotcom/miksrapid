@@ -7,7 +7,7 @@ const PRESETS = {
   min: { label: 'Минимум (слабый)', res: 0.65, sharp: 1.5, autoRes: true, fps: 60, shadows: 'baked', shafts: 0, motes: 0, ao: 0, bloom: 3, tex: 512, light: 2048, lite: true },
   perf: { label: 'Перформанс', res: 0.65, sharp: 2.25, autoRes: true, fps: 60, shadows: 'baked', shafts: 6, motes: 200, ao: 0, bloom: 3, tex: 512, light: 2048 },
   balance: { label: 'Баланс', res: 0.85, sharp: 2.25, autoRes: true, fps: 60, shadows: 'baked', shafts: 10, motes: 600, ao: 0, bloom: 5, tex: 1024, light: 4096 },
-  quality: { label: 'Качество', res: 1, sharp: 2.25, autoRes: false, fps: 60, shadows: 'baked', shafts: 18, motes: 1400, ao: 10, bloom: 6, tex: 1024, light: 4096 },
+  quality: { label: 'Качество', res: 1, sharp: 2, autoRes: true, fps: 60, shadows: 'baked', shafts: 14, motes: 900, ao: 10, bloom: 6, tex: 1024, light: 4096 },
   ultra: { label: 'Ультра', res: 1, sharp: 3, autoRes: false, fps: 0, shadows: 'soft', shafts: 32, motes: 3000, ao: 14, bloom: 7, tex: 1024, light: 4096 },
 };
 const onOff = [[true, 'вкл'], [false, 'выкл']];
@@ -15,7 +15,7 @@ const onOff = [[true, 'вкл'], [false, 'выкл']];
 const ROWS = [
   ['lite', 'Упрощённые материалы', onOff],
   ['res', 'Разрешение', [[0.4, '40%'], [0.5, '50%'], [0.65, '65%'], [0.85, '85%'], [1, '100%']]],
-  ['sharp', 'Плотность пикселей', [[1.5, 'низкая'], [2.25, 'высокая'], [3, 'макс']]],
+  ['sharp', 'Плотность пикселей', [[1.5, 'низкая'], [2, 'высокая'], [2.25, 'очень высокая'], [3, 'макс']]],
   ['autoRes', 'Авто-разрешение', onOff],
   ['fps', 'Лимит FPS', [[30, '30'], [60, '60'], [90, '90'], [120, '120'], [0, 'нет']]],
   ['shadows', 'Тени', [['baked', 'быстрые'], ['soft', 'мягкие']]],
@@ -55,7 +55,7 @@ export function initSettings(s, baseQuality, apply) {
     const custom = ['lite', 'res', 'sharp', 'shadows', 'shafts', 'motes', 'ao', 'bloom'].some(k => s[k] !== undefined);
     if (custom) {
       const v = current(), soft = v.shadows === 'soft';
-      QUALITY.custom = { ...base, name: 'custom', dpr: v.sharp, maxScale: v.res, minScale: 0.7, maxPixels: 1e7,
+      QUALITY.custom = { ...base, name: 'custom', dpr: v.sharp, maxScale: v.res, minScale: v.res >= 1 ? 0.85 : 0.7, maxPixels: 1e7,
         lite: v.lite, bakeSun: !soft, pcf: soft ? 16 : 5, blocker: soft ? 10 : 3, shadow: soft ? 4096 : 3072,
         vol: Math.max(1, v.shafts), motes: v.motes, ao: v.ao, bloom: v.bloom };
       name = 'custom';
