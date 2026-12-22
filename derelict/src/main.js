@@ -62,7 +62,9 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '';
   const software = /swiftshader|llvmpipe|software/i.test(gpu);
-  let quality = QUALITY[params.get('quality')] ? params.get('quality') : isTouch ? (sessionStorage.getItem('derelict-safe') ? 'low' : 'phone') : software ? 'medium' : 'high';
+  // budget graphics chips and phones with little memory start on the light preset
+  const weak = /Mali-(4|T|G31|G51|G52|G57|G68|G71|G72)|Adreno \(TM\) ([345]\d\d|6[01]\d)|PowerVR/i.test(gpu) || (navigator.deviceMemory || 8) <= 4;
+  let quality = QUALITY[params.get('quality')] ? params.get('quality') : isTouch ? (weak || sessionStorage.getItem('derelict-safe') ? 'low' : 'phone') : software ? 'medium' : 'high';
 
   const gfx = loadSettings();
   const base = params.get('assets') || 'assets/';

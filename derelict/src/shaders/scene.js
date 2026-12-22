@@ -169,9 +169,13 @@ void main(){
   N = normalize(cotangent(Ng, vPos, vUv0) * normalize(tn));
   if (dot(N, V) < 0.02) N = normalize(N + V * (0.02 - dot(N, V)));
   // large scale grime so tiling never reads
+#ifdef LITE
+  albedo *= mix(0.72, 1.16, smoothstep(0.2, 0.8, vnoise(vPos * 0.9)));
+#else
   float macro = vnoise(vPos * 0.55) * 0.55 + vnoise(vPos * 1.9) * 0.3 + vnoise(vPos * 7.0) * 0.15;
   albedo *= mix(0.68, 1.2, smoothstep(0.2, 0.8, macro));
   rough = clamp(rough * mix(1.12, 0.88, vnoise(vPos * 1.3 + 7.0)), 0.04, 1.0);
+#endif
   // damp patches on floors
   if (uLayerFlags[int(layer)] == 1 && Ng.y > 0.9) {
     float wet = smoothstep(0.66, 0.78, vnoise(vec3(vPos.xz * 0.7, 3.7)) * 0.75 + vnoise(vec3(vPos.xz * 3.1, 1.0)) * 0.25);
@@ -181,8 +185,10 @@ void main(){
   }
 #endif
   // geometric specular anti-aliasing
+#ifndef LITE
   vec3 ddxN = dFdx(N), ddyN = dFdy(N);
   rough = sqrt(clamp(rough * rough + min(0.5 * (dot(ddxN, ddxN) + dot(ddyN, ddyN)), 0.2), 0.002, 1.0));
+#endif
 
   vec3 f0 = mix(vec3(0.04), albedo, metal);
   vec3 diffCol = albedo * (1.0 - metal);
@@ -191,7 +197,12 @@ void main(){
   // indirect
   vec3 lm = texture(uLightmap, vUv1).rgb;
   ivec2 pid; vec2 pw; pickProbes(vPos + Ng * 0.05, pid, pw);
+#ifdef LITE
+  pw = vec2(1.0, 0.0);   // one reflection probe
+  vec3 irrG = probeIrr(pid, pw, Ng), irrN = irrG;
+#else
   vec3 irrG = probeIrr(pid, pw, Ng), irrN = probeIrr(pid, pw, N);
+#endif
   // normal maps under bounce light: ratio of probe irradiance plus a subtle key from the openings
   vec3 keyDir = normalize(vec3(uSunDir.x, 0.75, uSunDir.z));
   float dirTerm = clamp((lum(irrN) + 1e-3) / (lum(irrG) + 1e-3), 0.6, 1.5) * clamp(1.0 + 0.55 * dot(N - Ng, keyDir), 0.55, 1.45);

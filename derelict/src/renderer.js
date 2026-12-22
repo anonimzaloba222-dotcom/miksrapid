@@ -9,7 +9,7 @@ import * as S from './shaders/screen.js';
 // 'phone' is the default on touch devices: sharp first, cheap effects. 'low' is the fallback. The first four load-time limits only apply when the page is (re)loaded.
 export const QUALITY = {
   low: { name: 'low', texSize: 512, lightmapSize: 2048, decalSize: 2048, aniso: 4, parallel: 2,
-    shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.9, minScale: 0.8, maxPixels: 1.0e6, dpr: 1.5, lightPost: true, prefilter: 64, bakeSun: true },
+    shadow: 2048, pcf: 4, blocker: 4, vol: 6, ao: 0, motes: 0, bloom: 3, maxScale: 0.85, minScale: 0.7, maxPixels: 0.6e6, dpr: 1.5, lightPost: true, prefilter: 64, bakeSun: true, lite: true },
   phone: { name: 'phone', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 4, parallel: 2,
     shadow: 3072, pcf: 5, blocker: 3, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 1.0, minScale: 0.85, maxPixels: 2.2e6, dpr: 2.25, lightPost: true, prefilter: 64, bakeSun: true },
   medium: { name: 'medium', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
@@ -63,7 +63,7 @@ export class Renderer {
     const defs = { PCF_SAMPLES: Q.pcf, BLOCKER_SAMPLES: Q.blocker, VOL_STEPS: Q.vol, AO_SAMPLES: Math.max(1, Q.ao), PREFILTER_SAMPLES: Q.prefilter };
     for (const p of Object.values(this.prog || {})) gl.deleteProgram(p.program);
     const fs = (src, label, extra = {}) => createProgram(gl, FULLSCREEN_VS, src, { ...defs, ...extra }, label);
-    const sc = (frag, label, extra = {}) => createProgram(gl, SCENE_VS, frag, { ...defs, ...(Q.bakeSun ? { SUN_BAKED: 1 } : {}), ...extra }, label);
+    const sc = (frag, label, extra = {}) => createProgram(gl, SCENE_VS, frag, { ...defs, ...(Q.lite ? { LITE: 1 } : {}), ...(Q.bakeSun ? { SUN_BAKED: 1 } : {}), ...extra }, label);
     this.prog = {
       opaque: sc(SCENE_FS, 'opaque'), cutout: sc(SCENE_FS, 'cutout', { CUTOUT: 1 }), decal: sc(SCENE_FS, 'decal', { DECAL: 1 }),
       glass: sc(GLASS_FS, 'glass'), depth: sc(SHADOW_FS, 'depth'), depthCut: sc(SHADOW_FS, 'depthCut', { CUTOUT: 1 }),
