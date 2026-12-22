@@ -107,7 +107,14 @@ async function boot() {
   const resize = () => {
     // cap the backing store per preset
     const dpr = Math.min(devicePixelRatio || 1, renderer.quality.dpr);
-    const w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    let w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+    if (isTouch) {
+      // shade only as many pixels as the scene is rendered at, instead of running the camera pass full size
+      const Q = renderer.quality;
+      const k = renderer.scale * Q.maxScale * Math.min(1, Math.sqrt(Q.maxPixels / (w * h)));
+      w = Math.max(64, Math.round(w * k / 2) * 2); h = Math.max(64, Math.round(h * k / 2) * 2);
+      renderer.direct = true;
+    }
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w; canvas.height = h;
       if (out.hdr) gl.drawingBufferStorage(gl.RGBA16F, w, h);
@@ -176,7 +183,7 @@ async function boot() {
     const d = new Date(t0 + sec * 1000).toISOString();
     $('stamp').textContent = `${d.slice(0, 10)}  ${d.slice(11, 19)} -0400`;
     $('dur').textContent = [sec / 3600, sec / 60 % 60, sec % 60].map(v => String(Math.floor(v)).padStart(2, '0')).join(':');
-    $('info').textContent = `${out.label} · ${renderer.quality.name} · ${renderer.width}×${renderer.height}${fps && !view ? ` · ${fps.toFixed(0)} fps` : ''}`;
+    $('info').textContent = `${out.label} · ${renderer.quality.name} · ${renderer.width}×${renderer.height} · ${gpu.slice(0, 40)}${fps && !view ? ` · ${fps.toFixed(0)} fps` : ''}`;
   };
 
   $('go').disabled = false;

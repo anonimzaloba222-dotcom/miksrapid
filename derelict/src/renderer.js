@@ -1,3 +1,4 @@
+import { visibleChunks } from './geometry.js';
 // The frame graph.
 import { createProgram, texture, framebuffer, target, disposeTarget, bindTex } from './gl.js';
 import { perspective, ortho, viewFromBasis, mul, invert, cameraBasis, halton, sub, cross, normalize, dot, scale, add } from './math.js';
@@ -219,7 +220,8 @@ export class Renderer {
       prog.use().set({ uViewProj: mat, uAlbedo: 0 });
       bindTex(gl, 0, this.assets.albedo, gl.TEXTURE_2D_ARRAY);
       gl.bindVertexArray(m.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, m.count);
+      if (m.chunks) gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+      else gl.drawArrays(gl.TRIANGLES, 0, m.count);
     }
     gl.flush();
     this.bakeSunVisibility();
@@ -246,7 +248,13 @@ export class Renderer {
         const m = this.assets.meshes[name];
         if (!m) continue;
         gl.bindVertexArray(m.vao);
-        for (let at = 0; at < m.count; at += CHUNK) { gl.drawArrays(mode, at, Math.min(CHUNK, m.count - at)); gl.flush(); }
+        const total = mode === gl.POINTS && m.chunks ? m.unique : m.count;
+        for (let at = 0; at < total; at += CHUNK) {
+          const n = Math.min(CHUNK, total - at);
+          if (mode === gl.TRIANGLES && m.chunks) gl.drawElements(mode, n, gl.UNSIGNED_INT, at * 4);
+          else gl.drawArrays(mode, at, n);
+          gl.flush();
+        }
       }
     }
     gl.bindVertexArray(this.fsVao);
@@ -264,8 +272,8 @@ export class Renderer {
 
   resize(outW, outH) {
     const gl = this.gl, Q = this.quality;
-    let s = this.scale * Q.maxScale;
-    s *= Math.min(1, Math.sqrt(Q.maxPixels / (outW * outH)));
+    let s = 1;
+    if (!this.direct) s = this.scale * Q.maxScale * Math.min(1, Math.sqrt(Q.maxPixels / (outW * outH)));
     const w = Math.max(64, Math.round(outW * s / 2) * 2), h = Math.max(64, Math.round(outH * s / 2) * 2);
     const sameOut = outW === this.outW && outH === this.outH;
     this.outW = outW; this.outH = outH;
@@ -372,7 +380,8 @@ export class Renderer {
       if (!m) return;
       P[name].use().set(U);
       gl.bindVertexArray(m.vao);
-      gl.drawArrays(gl.TRIANGLES, 0, m.count);
+      if (!m.chunks) { gl.drawArrays(gl.TRIANGLES, 0, m.count); return; }
+      for (const c of visibleChunks(m.chunks, C.jitViewProj, cam.pos)) gl.drawElements(gl.TRIANGLES, c.count, gl.UNSIGNED_INT, c.first * 4);
     };
     draw('opaque');
     draw('cutout');

@@ -1,3 +1,4 @@
+import { buildChunks } from './geometry.js';
 // Loads the asset set described by manifest.json (see CONTRACT.md) and uploads it to the GPU.
 // Images are decoded and uploaded a few at a time, and shrunk on the way in for small devices.
 const RAW = { colorSpaceConversion: 'none', premultiplyAlpha: 'none' };
@@ -79,12 +80,17 @@ export async function loadAssets(gl, base, progress, limits) {
       gl.bindVertexArray(vao);
       const vbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
-      gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
+      const indexed = name === 'opaque' || name === 'cutout' ? buildChunks(data, m.count, stride) : null;
+      gl.bufferData(gl.ARRAY_BUFFER, indexed ? indexed.vertices : data, gl.STATIC_DRAW);
+      if (indexed) {
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indexed.indices, gl.STATIC_DRAW);
+      }
       [[0, 3, 0], [1, 3, 3], [2, 2, 6], [3, 2, 8], [4, 1, 10], [5, 3, 11]].forEach(([loc, size, off]) => {
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, size, gl.FLOAT, false, stride * 4, off * 4);
       });
-      meshes[name] = { vao, count: m.count, data, stride };
+      meshes[name] = { vao, count: m.count, data, stride, chunks: indexed?.chunks, unique: indexed?.unique };
     }
     tick();
   }
