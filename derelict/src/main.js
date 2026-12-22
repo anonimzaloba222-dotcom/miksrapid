@@ -181,10 +181,15 @@ async function boot() {
   resize();
 
   const settle = +(params.get('frames') || 24);
-  let last = performance.now(), frameMs = 16.7, adaptAt = 0, shown = 0, elapsed = 0, titleFrames = 0;
+  let nextAt = 0, last = performance.now(), frameMs = 16.7, adaptAt = 0, shown = 0, elapsed = 0, titleFrames = 0;
   window.__app = { renderer, player, assets, out, gpu, toast };
 
   const frame = now => {
+    // phones: no more than 60 frames a second, whatever the screen refreshes at
+    if (isTouch && !view) {
+      if (now < nextAt - 3) { requestAnimationFrame(frame); return; }
+      nextAt = Math.max(nextAt + 1000 / 60, now);
+    }
     const raw = Math.min(250, now - last);
     last = now;
     const dt = Math.min(0.05, raw / 1000) || 0.016;

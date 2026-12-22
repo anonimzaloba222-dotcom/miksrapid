@@ -2,15 +2,15 @@
 import { createProgram, texture, framebuffer, target, disposeTarget, bindTex } from './gl.js';
 import { perspective, ortho, viewFromBasis, mul, invert, cameraBasis, halton, sub, cross, normalize, dot, scale, add } from './math.js';
 import { FULLSCREEN_VS } from './shaders/common.js';
-import { SCENE_VS, SCENE_FS, SHADOW_FS, GLASS_FS, SKY_FS } from './shaders/scene.js';
+import { SCENE_VS, SCENE_FS, SHADOW_FS, GLASS_FS, SKY_FS, SUNBAKE_VS, SUNBAKE_FS, DILATE_FS } from './shaders/scene.js';
 import * as S from './shaders/screen.js';
 
 // 'phone' is the default on touch devices: sharp first, cheap effects. 'low' is the fallback. The first four load-time limits only apply when the page is (re)loaded.
 export const QUALITY = {
   low: { name: 'low', texSize: 512, lightmapSize: 2048, decalSize: 2048, aniso: 4, parallel: 2,
-    shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.8, minScale: 0.45, maxPixels: 0.75e6, dpr: 1.25, lightPost: true, prefilter: 64 },
+    shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.65, minScale: 0.75, maxPixels: 0.6e6, dpr: 1.25, lightPost: true, prefilter: 64, upscale: true, bakeSun: true },
   phone: { name: 'phone', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 4, parallel: 2,
-    shadow: 3072, pcf: 5, blocker: 3, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 1.0, minScale: 0.55, maxPixels: 1.6e6, dpr: 2.0, lightPost: true, prefilter: 64 },
+    shadow: 3072, pcf: 5, blocker: 3, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.7, minScale: 0.75, maxPixels: 1.2e6, dpr: 2.0, lightPost: true, prefilter: 64, upscale: true, bakeSun: true },
   medium: { name: 'medium', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
     shadow: 3072, pcf: 14, blocker: 10, vol: 24, ao: 10, motes: 2600, bloom: 7, maxScale: 1.0, minScale: 0.5, maxPixels: 1.7e6, dpr: 1.5, lightPost: false, prefilter: 128 },
   high: { name: 'high', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
@@ -62,7 +62,7 @@ export class Renderer {
     const defs = { PCF_SAMPLES: Q.pcf, BLOCKER_SAMPLES: Q.blocker, VOL_STEPS: Q.vol, AO_SAMPLES: Math.max(1, Q.ao), PREFILTER_SAMPLES: Q.prefilter };
     for (const p of Object.values(this.prog || {})) gl.deleteProgram(p.program);
     const fs = (src, label, extra = {}) => createProgram(gl, FULLSCREEN_VS, src, { ...defs, ...extra }, label);
-    const sc = (frag, label, extra = {}) => createProgram(gl, SCENE_VS, frag, { ...defs, ...extra }, label);
+    const sc = (frag, label, extra = {}) => createProgram(gl, SCENE_VS, frag, { ...defs, ...(Q.bakeSun ? { SUN_BAKED: 1 } : {}), ...extra }, label);
     this.prog = {
       opaque: sc(SCENE_FS, 'opaque'), cutout: sc(SCENE_FS, 'cutout', { CUTOUT: 1 }), decal: sc(SCENE_FS, 'decal', { DECAL: 1 }),
       glass: sc(GLASS_FS, 'glass'), depth: sc(SHADOW_FS, 'depth'), depthCut: sc(SHADOW_FS, 'depthCut', { CUTOUT: 1 }),
@@ -72,6 +72,8 @@ export class Renderer {
       taa: fs(S.TAA_FS, 'taa'), copy: fs(S.COPY_FS, 'copy'), down: fs(S.DOWN_FS, 'down'), up: fs(S.UP_FS, 'up'),
       lum: fs(S.LUM_FS, 'lum'), adapt: fs(S.ADAPT_FS, 'adapt'), final: fs(S.FINAL_FS, 'final', Q.lightPost ? { LIGHT_POST: 1 } : {}),
       prefilter: fs(S.PREFILTER_FS, 'prefilter'),
+      sunBake: createProgram(gl, SUNBAKE_VS, SUNBAKE_FS, { ...defs, PCF_SAMPLES: 16, BLOCKER_SAMPLES: 8 }, 'sunBake'),
+      dilate: fs(DILATE_FS, 'dilate'),
     };
   }
 
@@ -220,6 +222,44 @@ export class Renderer {
       gl.drawArrays(gl.TRIANGLES, 0, m.count);
     }
     gl.flush();
+    this.bakeSunVisibility();
+  }
+
+  bakeSunVisibility() {
+    const gl = this.gl, Q = this.quality;
+    if (this.sunVis) { gl.deleteTexture(this.sunVis); this.sunVis = null; }
+    if (!Q.bakeSun) return;
+    const res = Math.min(Q.lightmapSize, this.assets.manifest.lightmap.width, gl.getParameter(gl.MAX_TEXTURE_SIZE));
+    gl.activeTexture(gl.TEXTURE0);
+    const a = target(gl, res, res, { internal: gl.R8 }), b = target(gl, res, res, { internal: gl.R8 });
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, a.fb);
+    gl.viewport(0, 0, res, res);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    bindTex(gl, 7, this.shadow.tex, gl.TEXTURE_2D, this.cmpSampler);
+    bindTex(gl, 8, this.shadow.tex);
+    this.prog.sunBake.use().set({ uShadow: 7, uShadowRaw: 8, uShadowMat: this.shadow.mat, uShadowSize: this.shadow.size,
+      uShadowTexel: this.shadow.texel, uSunTan: 0.022, uSunDir: this.sunDir });
+    const CHUNK = 30000; // small submissions keep slow GPUs clear of the driver watchdog
+    for (const mode of [gl.POINTS, gl.TRIANGLES]) {
+      for (const name of ['opaque', 'cutout']) {
+        const m = this.assets.meshes[name];
+        if (!m) continue;
+        gl.bindVertexArray(m.vao);
+        for (let at = 0; at < m.count; at += CHUNK) { gl.drawArrays(mode, at, Math.min(CHUNK, m.count - at)); gl.flush(); }
+      }
+    }
+    gl.bindVertexArray(this.fsVao);
+    this.prog.dilate.use().set({ uSrc: 0 });
+    for (const [from, to] of [[a, b], [b, a]]) {
+      bindTex(gl, 0, from.tex);
+      this.fullscreen(to.fb, res, res);
+    }
+    bindTex(gl, 0, null);
+    this.sunVis = a.tex;
+    gl.deleteFramebuffer(a.fb);
+    disposeTarget(gl, b);
+    gl.flush();
   }
 
   resize(outW, outH) {
@@ -227,8 +267,11 @@ export class Renderer {
     let s = this.scale * Q.maxScale;
     s *= Math.min(1, Math.sqrt(Q.maxPixels / (outW * outH)));
     const w = Math.max(64, Math.round(outW * s / 2) * 2), h = Math.max(64, Math.round(outH * s / 2) * 2);
+    const sameOut = outW === this.outW && outH === this.outH;
     this.outW = outW; this.outH = outH;
-    if (w === this.width && h === this.height) return;
+    if (w === this.width && h === this.height && sameOut) return;
+    // with upscaling the history and everything after it live at screen resolution
+    const pw = Q.upscale ? outW : w, ph = Q.upscale ? outH : h;
     this.width = w; this.height = h;
     const t = this.targets;
     if (t) {
@@ -243,8 +286,8 @@ export class Renderer {
     const bloom = [];
     for (let i = 0, bw = hw, bh = hh; i < Q.bloom && bw >= 4 && bh >= 4; i++, bw >>= 1, bh >>= 1) bloom.push(target(gl, bw, bh));
     this.targets = {
-      scene, depth, comp: target(gl, w, h), disp: target(gl, w, h), ao: target(gl, hw, hh, { filter: gl.NEAREST }),
-      vol: target(gl, hw, hh), hist: [target(gl, w, h), target(gl, w, h)], bloom,
+      scene, depth, comp: target(gl, w, h), disp: target(gl, pw, ph), ao: target(gl, hw, hh, { filter: gl.NEAREST }),
+      vol: target(gl, hw, hh), hist: [target(gl, pw, ph), target(gl, pw, ph)], bloom,
     };
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.reset = true;
@@ -261,7 +304,7 @@ export class Renderer {
     const view = viewFromBasis(cam.pos, b.right, b.up, b.back);
     const proj = perspective(fovy, aspect, NEAR, FAR);
     const viewProj = mul(proj, view);
-    const i = (this.frame % 8) + 1;
+    const i = (this.frame % 16) + 1;
     const jx = (halton(i, 2) - 0.5) / this.width, jy = (halton(i, 3) - 0.5) / this.height;
     const jp = new Float32Array(proj);
     jp[8] = -jx * 2; jp[9] = -jy * 2;
@@ -275,7 +318,7 @@ export class Renderer {
     P.forEach((p, i) => { pos.set(p.pos, i * 3); mn.set(p.boxMin, i * 3); mx.set(p.boxMax, i * 3); });
     return {
       uViewProj: C.jitViewProj, uCamPos: cam.pos, uSunDir: this.sunDir, uSunE: this.sunE, uFrame: this.frame % 64,
-      uAlbedo: 0, uNormalMap: 1, uOrm: 2, uDecals: 3, uLightmap: 4, uProbeSpec: 5, uProbeIrr: 6, uShadow: 7, uShadowRaw: 8, uNoise: 9,
+      uAlbedo: 0, uNormalMap: 1, uOrm: 2, uDecals: 3, uLightmap: 4, uProbeSpec: 5, uProbeIrr: 6, uShadow: 7, uShadowRaw: 8, uNoise: 9, uSunVis: 15,
       uShadowMat: sh.mat, uShadowSize: sh.size, uShadowTexel: sh.texel, uSunTan: 0.022,
       uProbeCount: P.length, uProbePos: pos, uProbeMin: mn, uProbeMax: mx, uLayerFlags: this.layerFlags,
       uTorch: cam.torch, uTorchPos: add(add(cam.pos, scale(C.b.right, 0.18)), scale(C.b.up, -0.2)), uTorchDir: C.b.fwd,
@@ -296,6 +339,7 @@ export class Renderer {
     bindTex(gl, 7, this.shadow.tex, gl.TEXTURE_2D, this.cmpSampler);
     bindTex(gl, 8, this.shadow.tex);
     bindTex(gl, 9, this.noise, gl.TEXTURE_3D);
+    if (this.sunVis) bindTex(gl, 15, this.sunVis);
   }
 
   fullscreen(fb, w, h) {

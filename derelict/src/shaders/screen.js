@@ -220,16 +220,19 @@ vec3 catmull(sampler2D t, vec2 uv){
   return max(s / ws, 0.0);
 }
 void main(){
-  ivec2 ip = ivec2(gl_FragCoord.xy); ivec2 mx = textureSize(uCurrent, 0) - 1;
+  // temporal upscaling: this output pixel in input texels, undoing the frame's jitter (same size = plain TAA)
+  ivec2 mx = textureSize(uCurrent, 0) - 1;
+  vec2 pin = (vUv + uJitterUv) * vec2(mx + 1) - 0.5;
+  ivec2 ip = clamp(ivec2(floor(pin + 0.5)), ivec2(0), mx);
   vec3 m1 = vec3(0.0), m2 = vec3(0.0), cur = vec3(0.0); float cw = 0.0;
-  float closest = 1.0;
+  float closest = 1.0, conf = 0.0;
   for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
     ivec2 q = clamp(ip + ivec2(x, y), ivec2(0), mx);
     vec3 c = toY(texelFetch(uCurrent, q, 0).rgb);
     m1 += c; m2 += c * c;
-    vec2 off = vec2(x, y) - uJitterUv * vec2(textureSize(uCurrent, 0));
+    vec2 off = vec2(ip + ivec2(x, y)) - pin;
     float w = exp(-2.2 * dot(off, off));
-    cur += c * w; cw += w;
+    cur += c * w; cw += w; conf = max(conf, w);
     closest = min(closest, texelFetch(uDepth, q, 0).r);
   }
   cur /= cw; m1 /= 9.0; m2 /= 9.0;
@@ -237,7 +240,7 @@ void main(){
   vec4 prev = uPrevViewProj * vec4(p.xyz / p.w, 1.0);
   vec2 puv = prev.xy / prev.w * 0.5 + 0.5;
   if (uReset > 0.5 || prev.w <= 0.0 || any(lessThan(puv, vec2(0.0))) || any(greaterThan(puv, vec2(1.0)))) {
-    outColor = vec4(fromY(toY(texelFetch(uCurrent, ip, 0).rgb)), 1.0); return;
+    outColor = vec4(textureLod(uCurrent, vUv + uJitterUv, 0.0).rgb, 1.0); return;
   }
   vec3 sig = sqrt(max(m2 - m1 * m1, 0.0));
   vec3 h = toY(catmull(uHistory, puv));
@@ -246,7 +249,7 @@ void main(){
   vec3 v = h - center; vec3 u = abs(v / ext); float k = max(u.x, max(u.y, u.z));
   if (k > 1.0) h = center + v / k;
   float speed = length((puv - vUv) * vec2(textureSize(uCurrent, 0)));
-  outColor = vec4(fromY(mix(h, cur, mix(0.09, 0.2, clamp(speed / 12.0, 0.0, 1.0)))), 1.0);
+  outColor = vec4(fromY(mix(h, cur, mix(0.09, 0.2, clamp(speed / 12.0, 0.0, 1.0)) * mix(0.35, 1.0, conf))), 1.0);
 }`;
 
 export const COPY_FS = `

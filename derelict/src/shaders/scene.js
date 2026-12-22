@@ -24,6 +24,42 @@ void main(){
 #endif
 }`;
 
+// Sun visibility rendered once into lightmap space: phones trade 16 MB of memory for the per-pixel shadow search.
+export const SUNBAKE_VS = `
+layout(location=0) in vec3 aPos;
+layout(location=1) in vec3 aNormal;
+layout(location=3) in vec2 aUv1;
+out vec3 vPos; out vec3 vN;
+void main(){
+  vPos = aPos; vN = aNormal;
+  gl_PointSize = 3.0;   // tiny clutter shares one texel per triangle: only points reach it
+  gl_Position = vec4(aUv1 * 2.0 - 1.0, 0.0, 1.0);
+}`;
+export const SUNBAKE_FS = `
+${COMMON}
+${SHADOW}
+in vec3 vPos; in vec3 vN;
+uniform vec3 uSunDir;
+out vec4 outColor;
+void main(){
+  vec3 N = normalize(vN);
+  float ngl = dot(N, uSunDir);
+  float vis = ngl > -0.02 ? sunShadow(vPos, N, ign(gl_FragCoord.xy, 0.0) * 6.2831) * smoothstep(-0.02, 0.06, ngl) : 0.0;
+  outColor = vec4(0.004 + 0.996 * vis);   // 0 is kept for texels nothing was drawn into
+}`;
+// grows chart edges by a texel so bilinear sampling never reads an empty one
+export const DILATE_FS = `
+uniform sampler2D uSrc;
+out vec4 outColor;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy), hi = textureSize(uSrc, 0) - 1;
+  float v = texelFetch(uSrc, p, 0).r;
+  if (v == 0.0)
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++)
+      v = max(v, texelFetch(uSrc, clamp(p + ivec2(x, y), ivec2(0), hi), 0).r);
+  outColor = vec4(v);
+}`;
+
 const PROBES = `
 uniform sampler2DArray uProbeSpec;
 uniform sampler2DArray uProbeIrr;
@@ -86,6 +122,9 @@ uniform float uFrame;
 uniform int uLayerFlags[32];  // 1 = horizontal surfaces may be damp
 uniform vec3 uTorchPos, uTorchDir;
 uniform float uTorch, uDebug;
+#ifdef SUN_BAKED
+uniform sampler2D uSunVis;
+#endif
 out vec4 outColor;
 
 mat3 cotangent(vec3 N, vec3 p, vec2 uv){
@@ -169,7 +208,11 @@ void main(){
   vec3 direct = vec3(0.0);
   float nl = dot(N, uSunDir), ngl = dot(Ng, uSunDir);
   if (nl > 0.0 && ngl > -0.02) {
+#ifdef SUN_BAKED
+    float vis = clamp((texture(uSunVis, vUv1).r - 0.004) / 0.996, 0.0, 1.0);
+#else
     float vis = sunShadow(vPos, Ng, ign(gl_FragCoord.xy, uFrame) * 6.2831);
+#endif
     vis *= smoothstep(-0.02, 0.06, ngl) * clamp(ao * ao + 2.0 * nl * nl, 0.0, 1.0);
     if (vis > 0.0) {
       vec3 H = normalize(V + uSunDir);
