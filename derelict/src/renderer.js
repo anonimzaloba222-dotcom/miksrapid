@@ -8,9 +8,9 @@ import * as S from './shaders/screen.js';
 // 'phone' is the default on touch devices: sharp first, cheap effects. 'low' is the fallback. The first four load-time limits only apply when the page is (re)loaded.
 export const QUALITY = {
   low: { name: 'low', texSize: 512, lightmapSize: 2048, decalSize: 2048, aniso: 4, parallel: 2,
-    shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.65, minScale: 0.75, maxPixels: 0.6e6, dpr: 1.25, lightPost: true, prefilter: 64, upscale: true, bakeSun: true },
+    shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.9, minScale: 0.8, maxPixels: 1.0e6, dpr: 1.5, lightPost: true, prefilter: 64, bakeSun: true },
   phone: { name: 'phone', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 4, parallel: 2,
-    shadow: 3072, pcf: 5, blocker: 3, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.7, minScale: 0.75, maxPixels: 1.2e6, dpr: 2.0, lightPost: true, prefilter: 64, upscale: true, bakeSun: true },
+    shadow: 3072, pcf: 5, blocker: 3, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 1.0, minScale: 0.85, maxPixels: 2.2e6, dpr: 2.25, lightPost: true, prefilter: 64, bakeSun: true },
   medium: { name: 'medium', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
     shadow: 3072, pcf: 14, blocker: 10, vol: 24, ao: 10, motes: 2600, bloom: 7, maxScale: 1.0, minScale: 0.5, maxPixels: 1.7e6, dpr: 1.5, lightPost: false, prefilter: 128 },
   high: { name: 'high', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
