@@ -1,0 +1,8 @@
+{
+  "name": "craft-by-daylight",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tools/build-web.sh", "test": "node tests/sim.test.mjs", "apk": "tools/build-apk.sh" },
+  "devDependencies": { "esbuild": "0.24.2", "three": "0.170.0" }
+}

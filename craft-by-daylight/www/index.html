@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Craft by Daylight</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="boot">
+<canvas id="view"></canvas>
+<div id="boot">Разжигаем костёр…</div>
+<div id="menu"></div>
+
+<div id="hud">
+  <div id="terror"></div><div id="hurt"></div>
+  <div id="bars"></div>
+  <div id="markers"></div>
+  <div id="objective"></div>
+  <div id="team"></div>
+  <div id="feed"></div>
+  <div id="progress"><span></span><b><i></i></b></div>
+  <div id="skill" hidden><div class="zone"></div><div class="needle"></div></div>
+</div>
+<div id="touch"></div>
+<button id="pausebtn">II</button>
+<button id="skip">Пропустить ›</button>
+<button id="spectate" hidden>Следующий</button>
+<div id="fps"></div>
+<div id="pause" hidden><div class="card"><h2>Пауза</h2><div class="row"><button class="primary" data-resume>Продолжить</button><button class="chip" data-quit>Выйти к костру</button></div></div></div>
+<div id="result" hidden></div>
+<div id="editor" hidden>
+  <p>Перетащи кнопки. Коснись кнопки, чтобы выбрать её.</p>
+  <div class="row"><button class="chip" data-size="-10">Меньше</button><button class="chip" data-size="10">Больше</button><button class="chip" data-opacity="-0.1">Прозрачнее</button><button class="chip" data-opacity="0.1">Ярче</button><button class="chip" data-reset>Сбросить</button><button class="primary" data-done>Готово</button></div>
+</div>
+<script src="game.js"></script>
+</body>
+</html>
