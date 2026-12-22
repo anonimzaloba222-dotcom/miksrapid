@@ -1,0 +1,4 @@
+__pycache__/
+# unused: the street environment was dropped
+tools/env/
+assets/sky.hdr
