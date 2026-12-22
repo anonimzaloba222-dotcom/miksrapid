@@ -54,7 +54,7 @@ SIZES = dict(skin_head=2048, skin_hands=512, teeth=256, cloth_jacket=2048, cloth
 for x in L:
     m = x['m']
     m.M['_arm'] = b.arm(m.W)[:, None]
-    for k in ('_lips', '_face', '_ears', '_eyelids'):
+    for k in ('_lips', '_face', '_ears', '_eyelids', '_fingernails'):
         if k not in m.M: m.M[k] = np.zeros((len(m.V), 1))
 ao = tex.vertex_ao([x['m'] for x in L])
 for x, a in zip(L, ao): x['ao'] = a
@@ -115,7 +115,7 @@ for mat, items in atlases.items():
         isl = tex.islands(m)
         for faces in isl:
             c = np.mean([m.V[m.F[f]].mean(0) for f in faces], axis=0)
-            k = 2.0 if (c[2] > H.C[2] + .045 and c[1] > b.chin[1] - .02) else (.55 if c[2] < H.C[2] else 1.0)
+            k = 2.0 if (c[2] > H.C[2] + .045 and c[1] > b.chin[1] - .02) else (.75 if c[2] < H.C[2] else 1.0)
             for f in faces: m.UV[f] = m.UV[f] * k
         # keep islands' own relative scale
         boxes = [geo.Mesh(m.V, [m.F[f] for f in faces], [m.UV[f] for f in faces]) for faces in isl]
@@ -124,7 +124,7 @@ for mat, items in atlases.items():
             for j, f in enumerate(faces): m.UV[f] = bx.UV[j]
     else:
         tex.pack([x['m'] for x in items], size, boost)
-    bake = tex.Bake(size, [(x['m'], i, x['ao']) for i, x in enumerate(items)], ('_lips', '_face', '_ears', '_eyelids'))
+    bake = tex.Bake(size, [(x['m'], i, x['ao']) for i, x in enumerate(items)], ('_lips', '_face', '_ears', '_eyelids', '_fingernails'))
     log(mat, 'baking', size, 'texel %.2f mm' % (bake.texel * 1000))
     col = np.zeros((len(bake.P), 3), np.float32); orm = np.zeros((len(bake.P), 3), np.float32)
     hrm = np.zeros((len(bake.P), 3), np.float32) + [0, 0, 1]
@@ -144,7 +144,7 @@ for mat, items in atlases.items():
             tip = np.abs(P[:, 1] - (b.mouth[1]))
             c = mats.mix(np.tile(C(188, 172, 134), (len(P), 1)), C(150, 120, 78), mats.smoothstep(.45, .7, mats.fbm(P, 260, 3, 95)))
             c = mats.mix(c, C(128, 62, 60), mats.smoothstep(.007, .0095, tip))
-            c = c * (.3 + .7 * bake.ao[sel])[:, None]
+            c = c * (.7 + .3 * bake.ao[sel])[:, None]
             r = np.full(len(P), .28); third = np.zeros(len(P)); hf = lambda Q: mats.vnoise(Q, 700, 96) * .0001
         else:
             look = LOOKS[name]
@@ -181,7 +181,7 @@ for x in L: emit(x['name'], x['m'], x['mat'], x['morphs'])
 emit('head_eyes', eyes, 'eye'); emit('head_cornea', cornea, 'cornea')
 emit('head_lashes', lashes, 'hair_lash', ('blink_l', 'blink_r', 'squint'))
 emit('head_brows', brows, 'hair', ('brow_down', 'squint'))
-emit('head_hair', hair, 'hair'); emit('head_beard', beard, 'hair')
+emit('head_hair', hair, 'hair'); emit('head_beard', beard, 'hair', ('mouth_open',))
 os.makedirs(ASSETS, exist_ok=True)
 g.save(ASSETS + '/character.glb')
 log('triangles', tri, 'size %.1f MB' % (os.path.getsize(ASSETS + '/character.glb') / 1e6))

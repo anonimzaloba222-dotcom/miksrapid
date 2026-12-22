@@ -164,9 +164,12 @@ def boots(body):
         no = len(outline)
         def ring(y, grow, lug=0):
             c2 = outline.mean(0)
-            d = nrm(outline - np.c_[np.r_[cc, cc[::-1]], np.r_[za, za[::-1]]])
-            o = outline + d * (grow + lug * ((np.arange(no) % 4) < 2)[:, None])
-            toe = smoothstep(z1 - .07, z1 + .01, o[:, 1]) * .012
+            tg = np.roll(outline, -1, 0) - np.roll(outline, 1, 0)
+            d = nrm(np.c_[tg[:, 1], -tg[:, 0]])
+            if ((outline - outline.mean(0)) * d).sum() < 0: d = -d
+            ends = smoothstep(.02, .06, np.minimum(outline[:, 1] - za[0], za[-1] - outline[:, 1]))[:, None]
+            o = outline + d * (grow * (.3 + .7 * ends) + lug * ((np.arange(no) % 4) < 2)[:, None] * ends)
+            toe = smoothstep(z1 - .07, z1 + .01, o[:, 1]) * .006
             return np.c_[o[:, 0], y + toe * (1 if y < .03 else .5), o[:, 1]]
         rows = [ring(.0, -.02), ring(.0, -.004, .002), ring(.011, .0, .003), ring(.014, -.003), ring(.024, .0), ring(.030, .002), ring(.034, -.004), ring(.034, -.03)]
         sole = orient(geo.grid(np.array(rows), closed_u=True), np.array([ank[0], .015, (z0 + z1) / 2]))
@@ -341,6 +344,12 @@ def equipment(body, jacket, legs):
         P[..., 2] += d; P[..., 0] += d * .5 * np.sign(P[..., 0])
         return P
     pack = superbox(c, [.152, .215, depth], e=.42, nu=56, nv=40, bulge=sag)
+    for i, p in enumerate(pack.V):                      # mould the front face onto the back
+        rel = (p[2] - c[2]) / depth
+        if rel > 0 and abs(p[1] - 1.24) < .2:
+            h = J.ray((p[0], p[1], -.6), (0, 0, 1))
+            if h is not None and h[2] < -.02:
+                pack.V[i, 2] = c[2] + min(rel, 1.0) * (h[2] + .004 - c[2])
     canvas.append(pack)
     PK = Surface(rigid(pack.copy(), 'spring_backpack'))
     canvas.append(patch(PK, c + [0, -.075, -.2], (-1, 0, 0), (0, 1, 0), (0, 0, 1), .215, .19, .036, nu=22, nv=20))

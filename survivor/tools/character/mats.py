@@ -60,9 +60,9 @@ class Skin:
             s.lines.append((amp * .5, .0009, [surf(x, el[1] + dy + .0022 * np.sin(x * 90 + j * 2)) for x in xs]))
 
     def height(s, P):
-        h = (vnoise(P, 1100, 3) - .5) * .00012 + (vnoise(P, 520, 4) - .5) * .00016 + (fbm(P, 160, 3, 5) - .5) * .00035
+        h = (vnoise(P, 1100, 3) - .5) * .00008 + (vnoise(P, 520, 4) - .5) * .0001 + (fbm(P, 160, 3, 5) - .5) * .00025
         pore = smoothstep(.66, .8, vnoise(P, 780, 6))
-        h -= pore * .00013
+        h -= pore * .00008
         if not s.face:
             return h - .0005 * smoothstep(.06, .0, np.abs(fbm(P, 130, 2, 61) - .5))
         for amp, w, pts in s.lines:
@@ -70,7 +70,7 @@ class Skin:
             h -= .00042 * amp * np.exp(-(d / w) ** 2) - .00012 * amp * np.exp(-((d - 1.8 * w) / w) ** 2)
         for sc in s.scars:
             d, a = poly_dist(P, sc)
-            h += .00045 * np.exp(-(d / .0013) ** 2) - .0002 * np.exp(-((d - .0028) / .001) ** 2)
+            h += .00025 * np.exp(-(d / .0013) ** 2) - .0002 * np.exp(-((d - .0028) / .001) ** 2)
         lips = s.lipmask
         h += lips * (np.abs(np.sin(P[:, 0] * 2400 + 3 * vnoise(P, 300, 8))) - .5) * .00022
         h += s.beard * speckle(P, 1500, .64, 9) * .00022
@@ -84,7 +84,7 @@ class Skin:
         col = mix(col, C(150, 108, 88), smoothstep(.40, .68, fbm(P, 34, 4, 1)))
         col = mix(col, C(188, 134, 112), smoothstep(.55, .72, fbm(P, 90, 3, 2)))
         col = mix(col, C(150, 94, 84), smoothstep(.55, .75, fbm(P, 210, 2, 7)) * .4)     # capillary mottling
-        col = mix(col, C(128, 92, 70), speckle(P, 420, .80, 12) * .5)                       # freckles / sun spots
+        col = mix(col, C(128, 92, 70), speckle(P, 420, .82, 12) * .4)                       # freckles / sun spots
         col = mix(col, C(120, 80, 66), speckle(P, 900, .72, 13) * .30)                      # pores
         s.lipmask = np.zeros(len(P)); s.beard = np.zeros(len(P)); s.drops = np.zeros(len(P))
         rough = .50 + .12 * (fbm(P, 60, 3, 14) - .5) * 2
@@ -112,7 +112,7 @@ class Skin:
             beard = np.clip(beard + neck * .35, 0, 1)
             col = mix(col, C(104, 86, 76), beard * (.38 + .25 * fbm(P, 110, 3, 17)))
             dots = speckle(P, 1150, .66, 9, .1) * beard * (1 - lips)
-            col = mix(col, C(42, 30, 24), dots * .85)
+            col = mix(col, C(52, 40, 32), dots * .7)
             col = mix(col, C(150, 140, 128), speckle(P, 900, .80, 18) * beard * .6)
             # scalp under the hair
             scalp = smoothstep(-.012, .012, s.head.hairline(P)) * (1 - smoothstep(.2, .6, b.A['_ears']))
@@ -148,12 +148,17 @@ class Skin:
             s.drops = smoothstep(.83, .9, vnoise(P, 430, 23)) * np.clip(forehead * 1.6 + gauss(P, n + [0, .01, -.01], (.014, .012, .02)) - .25, 0, 1)
             rough = rough - .25 * s.drops
             thick = thick - .65 * smoothstep(.2, .7, b.A['_ears']) - .45 * gauss(P, n, (.02, .012, .015)) - .25 * lips
+        if not s.face:
+            nail = smoothstep(.25, .6, b.A['_fingernails'])
+            col = mix(col, C(178, 128, 116), nail * .8)
+            rough = np.where(nail > .5, .3, rough)
+            col = mix(col, C(70, 50, 38), smoothstep(.05, .3, b.A['_fingernails']) * (1 - nail) * .8)
         # grime
         dirt = smoothstep(.52, .74, fbm(P, 22, 5, 31))
         grain = speckle(P, 620, .55, 32, .25)
         col = mix(col, C(82, 62, 46), dirt * (.18 + .3 * grain))
         smear = smoothstep(.56, .66, fbm(P * [1, 3.0, 1], 26, 4, 33))
-        col = mix(col, C(70, 52, 40), smear * .28 * (1 - .6 * s.lipmask))
+        col = mix(col, C(70, 52, 40), smear * .16 * (1 - .6 * s.lipmask))
         rough = rough + .18 * dirt
         ao = b.ao
         col = col * (.62 + .38 * ao)[:, None] * mix(np.ones_like(col), C(255, 205, 190), (1 - ao) * .8)
@@ -238,7 +243,7 @@ class Leather:
         s.__dict__.update(base=base, scuff=scuff, r=rough, seams=seams, dirt=dirt, stitch=stitch)
     def height(s, P, edge):
         h = (vnoise(P, 620, 70) - .5) * .00025 + (vnoise(P, 250, 71) - .5) * .0003
-        h -= .0006 * smoothstep(.07, .0, np.abs(fbm(P * [1, 3, 1], 40, 3, 72) - .5))
+        h -= .00025 * smoothstep(.05, .0, np.abs(fbm(P * [1, 3, 1], 40, 3, 72) - .5))
         for f in s.seams:
             d, a = f(P)
             h -= .0009 * np.exp(-(d / .0012) ** 2) + .0005 * stitches(np.abs(d), a, .0038)
@@ -252,7 +257,7 @@ class Leather:
         sc = smoothstep(.54, .72, fbm(P, 38, 5, 75)) * (.4 + .6 * speckle(P, 210, .4, 76, .3))
         col = mix(col, s.scuff, sc * .75); rough += .25 * sc
         cr = smoothstep(.06, .0, np.abs(fbm(P * [1, 3, 1], 40, 3, 72) - .5))
-        col = mix(col, s.base * .45, cr * .6)
+        col = mix(col, s.base * .55, cr * .35)
         for f in s.seams:
             d, a = f(P)
             col = col * (1 - .4 * np.exp(-(d / .0016) ** 2))[:, None]

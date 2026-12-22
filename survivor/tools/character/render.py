@@ -58,11 +58,13 @@ V = {'front': ((0, .92, 0), 0, 3, 4.6, 85, (.62, 1)), 'side': ((0, .92, 0), 90, 
      'headback': ((0, 1.66, 0), 150, 10, 1.1, 90, (.8, 1)),
      'torso': ((0, 1.28, 0), 15, 4, 2.0, 85, (.9, 1)), 'legs': ((0, .5, 0), 25, 8, 2.6, 85, (.8, 1)),
      'boots': ((0, .14, .05), 35, 20, 1.3, 85, (1.2, 1)), 'hand': ((.5, 1.09, .27), 70, 10, .7, 90, (1, 1)),
-     'fpv': ((0, 1.25, .35), 180, 40, .6, 30, (1.4, 1))}
+     'fpv': ((0, .45, .29), 180, 85, 1.06, 18, (1.4, 1))}
 r = sc.render; r.engine = 'CYCLES'; sc.cycles.samples = samples; sc.cycles.use_denoising = True
 sc.cycles.transparent_max_bounces = 32
 sc.view_settings.view_transform = 'AgX'; sc.view_settings.look = 'AgX - Medium High Contrast'
 for name in views:
+    for o in sc.objects:
+        if o.type == 'MESH' and o.name.startswith('head_'): o.hide_render = name == 'fpv'
     tgt, az, el, dist, f, asp = V[name]
     a, e = math.radians(az), math.radians(el)
     d = Vector((math.sin(a) * math.cos(e), math.sin(e), math.cos(a) * math.cos(e)))

@@ -129,7 +129,7 @@ class Head:
         d = P - s.C
         az = np.degrees(np.abs(np.arctan2(d[:, 0], d[:, 2])))
         rel = np.interp(az, [0, 25, 42, 55, 68, 80, 90, 104, 118, 135, 155, 180],
-                            [.070, .072, .074, .050, .018, .026, .030, .012, -.022, -.052, -.066, -.070])
+                            [.070, .072, .070, .044, .014, .022, .027, .002, -.036, -.058, -.068, -.070])
         return P[:, 1] - (s.eye[1] + rel) + (fbm(P, 90, 3, 3) - .5) * .012
 
     def sample(s, mask_fn, count, rng):
@@ -200,6 +200,12 @@ class Head:
             cards.append(s.card(r, top_dir, L, .0068 * rng.uniform(.7, 1.3) * (.55 + .45 * edge), 4,
                                 .0008, .0015 + .008 * crown * rng.random() + .003 * rng.random(), rng,
                                 int(rng.integers(6))))
+        for r in s.sample(mask, 1100, rng):                        # short under-layer hides the scalp
+            d = r - s.C
+            if d[1] / np.linalg.norm(d) > .7: continue
+            cards.append(s.card(r, top_dir, rng.uniform(.012, .022), .006, 2, .0005, .0012, rng, int(rng.integers(6))))
+        for r in s.sample(mask, 420, rng):                         # flyaways soften the silhouette
+            cards.append(s.card(r, top_dir, rng.uniform(.022, .045), .006, 4, .002, rng.uniform(.006, .016), rng, 6 + int(rng.integers(2))))
         return geo.merge([rigid(c, 'head') for c in cards])
 
     def beard_mask(s, P):
@@ -220,7 +226,11 @@ class Head:
             L = rng.uniform(.0028, .0048)
             d = np.array([np.sign(r[0]) * .25, -1.0, .35])
             cards.append(s.card(r, lambda p: d, L, .0028, 2, .0002, .0012 * rng.uniform(.5, 1.4), rng, 6 + int(rng.integers(2))))
-        return geo.merge([rigid(c, 'head') for c in cards])
+        m = geo.merge([rigid(c, 'head') for c in cards])
+        from scipy.spatial import cKDTree
+        _, i = cKDTree(s.skin.V).query(m.V)
+        m.M = {'mouth_open': s.skin.M['mouth_open'][i]}
+        return m
 
     def brows(s):
         rng = np.random.default_rng(31)

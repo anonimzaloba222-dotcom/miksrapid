@@ -43,11 +43,12 @@ DETAIL = {
  'eyes/l-eye-bag-incr': .5, 'eyes/r-eye-bag-incr': .65, 'eyes/l-eye-push1-in': .25, 'eyes/r-eye-push1-in': .25,
  'eyes/r-eye-eyefold-down': .4, 'eyes/l-eye-eyefold-down': .2,
  'eyes/l-eye-height2-decr': .25, 'eyes/r-eye-height2-decr': .4,
- 'mouth/mouth-scale-horiz-incr': .2, 'mouth/mouth-angles-down': .2,
+ 'mouth/mouth-scale-horiz-incr': .2, 'mouth/mouth-angles-down': .08,
  'mouth/mouth-upperlip-volume-decr': .3,
  'forehead/forehead-nubian-incr': .2,
  'neck/neck-scale-horiz-incr': .25,
- 'expression/units/caucasian/mouth-compression': .3,
+ 'expression/units/caucasian/mouth-compression': .14,
+ 'expression/units/caucasian/mouth-open': -.12,
 }
 
 def shaped_verts():
