@@ -302,14 +302,16 @@ export class Renderer {
     }
     gl.activeTexture(gl.TEXTURE15);
     const depth = texture(gl, { w, h, internal: gl.DEPTH_COMPONENT32F, filter: gl.NEAREST });
-    const color = texture(gl, { w, h, internal: gl.RGBA16F });
+    const lean = { internal: gl.R11F_G11F_B10F };   // half the bandwidth; same picture
+    // the scene's alpha is only read by ambient occlusion
+    const color = texture(gl, { w, h, internal: Q.ao ? gl.RGBA16F : gl.R11F_G11F_B10F });
     const scene = { tex: color, fb: framebuffer(gl, color, depth), w, h };
     const hw = w >> 1, hh = h >> 1;
     const bloom = [];
-    for (let i = 0, bw = hw, bh = hh; i < Q.bloom && bw >= 4 && bh >= 4; i++, bw >>= 1, bh >>= 1) bloom.push(target(gl, bw, bh));
+    for (let i = 0, bw = hw, bh = hh; i < Q.bloom && bw >= 4 && bh >= 4; i++, bw >>= 1, bh >>= 1) bloom.push(target(gl, bw, bh, lean));
     this.targets = {
-      scene, depth, comp: target(gl, w, h), disp: target(gl, pw, ph), ao: target(gl, hw, hh, { filter: gl.NEAREST }),
-      vol: target(gl, hw, hh), hist: [target(gl, pw, ph), target(gl, pw, ph)], bloom,
+      scene, depth, comp: target(gl, w, h, lean), disp: target(gl, pw, ph, lean), ao: target(gl, hw, hh, { filter: gl.NEAREST }),
+      vol: Q.ao ? target(gl, hw, hh) : target(gl, hw >> 1, hh >> 1), hist: [target(gl, pw, ph, lean), target(gl, pw, ph, lean)], bloom,
     };
     gl.bindTexture(gl.TEXTURE_2D, null);
     this.reset = true;
@@ -329,7 +331,7 @@ export class Renderer {
     const i = (this.frame % 16) + 1;
     const jx = (halton(i, 2) - 0.5) / this.width, jy = (halton(i, 3) - 0.5) / this.height;
     const jp = new Float32Array(proj);
-    jp[8] = -jx * 2; jp[9] = -jy * 2;
+    if (!this.quality.noTaa) { jp[8] = -jx * 2; jp[9] = -jy * 2; }
     const jitViewProj = mul(jp, view);
     return { aspect, tanV, b, viewProj, jitViewProj, inv: invert(jitViewProj), invClean: invert(viewProj), jitter: [jx, jy] };
   }
@@ -422,32 +424,46 @@ export class Renderer {
       P.ao.use().set({ uDepth: 10, uProjScale: [C.tanV * C.aspect, C.tanV], uFrame: this.frame % 64, uNear: NEAR, uFar: FAR });
       this.fullscreen(T.ao.fb, T.ao.w, T.ao.h);
     }
-    P.volume.use().set({ ...U, uDepth: 10, uInvViewProj: C.inv, uDensity: this.density, uAmbient: this.ambient });
-    this.fullscreen(T.vol.fb, T.vol.w, T.vol.h);
-
-    // 4. composite
-    bindTex(gl, 11, T.scene.tex); bindTex(gl, 12, T.ao.tex); bindTex(gl, 13, T.vol.tex);
-    P.composite.use().set({ uDepth: 10, uColor: 11, uAo: 12, uVol: 13, uAoStrength: 1.35, uNear: NEAR, uFar: FAR });
-    this.fullscreen(T.comp.fb, T.comp.w, T.comp.h);
-    bindTex(gl, 12, null); bindTex(gl, 13, null);
+    // 4. composite, skipped when there is nothing to add to the scene
+    const composite = Q.ao || !Q.noVol;
+    if (composite) {
+      if (!Q.noVol) {
+        P.volume.use().set({ ...U, uDepth: 10, uInvViewProj: C.inv, uDensity: this.density, uAmbient: this.ambient });
+        this.fullscreen(T.vol.fb, T.vol.w, T.vol.h);
+      } else {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, T.vol.fb);
+        gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+      bindTex(gl, 11, T.scene.tex); bindTex(gl, 12, T.ao.tex); bindTex(gl, 13, T.vol.tex);
+      P.composite.use().set({ uDepth: 10, uColor: 11, uAo: 12, uVol: 13, uAoStrength: 1.35, uNear: NEAR, uFar: FAR });
+      this.fullscreen(T.comp.fb, T.comp.w, T.comp.h);
+      bindTex(gl, 12, null); bindTex(gl, 13, null);
+    }
+    let image = composite ? T.comp : T.scene;
 
     // 5. temporal anti-aliasing
-    const h0 = T.hist[this.frame & 1], h1 = T.hist[(this.frame & 1) ^ 1];
-    bindTex(gl, 11, T.comp.tex); bindTex(gl, 12, h0.tex);
-    P.taa.use().set({ uCurrent: 11, uHistory: 12, uDepth: 10, uInvViewProj: C.inv, uPrevViewProj: prevVP, uJitterUv: C.jitter, uReset: this.reset ? 1 : 0 });
-    this.fullscreen(h1.fb, h1.w, h1.h);
+    if (!Q.noTaa) {
+      const h0 = T.hist[this.frame & 1], h1 = T.hist[(this.frame & 1) ^ 1];
+      bindTex(gl, 11, image.tex); bindTex(gl, 12, h0.tex);
+      P.taa.use().set({ uCurrent: 11, uHistory: 12, uDepth: 10, uInvViewProj: C.inv, uPrevViewProj: prevVP, uJitterUv: C.jitter, uReset: this.reset ? 1 : 0 });
+      this.fullscreen(h1.fb, h1.w, h1.h);
+      image = h1;
+    }
 
-    // 6. dust motes on top of the resolved image
-    bindTex(gl, 11, h1.tex);
-    P.copy.use().set({ uSrc: 11 });
-    this.fullscreen(T.disp.fb, T.disp.w, T.disp.h);
-    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
-    P.motes.use().set({ ...U, uViewProj: C.viewProj, uFwd: C.b.fwd, uHeight: T.disp.h, uDepth: 10, uSize: [T.disp.w, T.disp.h] });
-    gl.drawArrays(gl.POINTS, 0, Q.motes);
-    gl.disable(gl.BLEND);
+    // 6. dust motes on top of the resolved image (on a copy, so they do not smear through the history)
+    if (Q.motes) {
+      bindTex(gl, 11, image.tex);
+      P.copy.use().set({ uSrc: 11 });
+      this.fullscreen(T.disp.fb, T.disp.w, T.disp.h);
+      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+      P.motes.use().set({ ...U, uViewProj: C.viewProj, uFwd: C.b.fwd, uHeight: T.disp.h, uDepth: 10, uSize: [T.disp.w, T.disp.h] });
+      gl.drawArrays(gl.POINTS, 0, Q.motes);
+      gl.disable(gl.BLEND);
+      image = T.disp;
+    }
 
     // 7. bloom
-    let src = T.disp;
+    let src = image;
     P.down.use().set({ uSrc: 11 });
     T.bloom.forEach((b, i) => {
       bindTex(gl, 11, src.tex);
@@ -463,19 +479,25 @@ export class Renderer {
     }
     gl.disable(gl.BLEND);
 
-    // 8. exposure
-    bindTex(gl, 11, T.disp.tex);
-    P.lum.use().set({ uSrc: 11 });
-    this.fullscreen(this.lumT.fb, 64, 64);
-    bindTex(gl, 11, this.lumT.tex);
-    gl.generateMipmap(gl.TEXTURE_2D);
-    const a0 = this.adapt[this.frame & 1], a1 = this.adapt[(this.frame & 1) ^ 1];
-    bindTex(gl, 12, a0.tex);
-    P.adapt.use().set({ uLum: 11, uPrev: 12, uDt: dt, uReset: this.reset || cam.instantExposure ? 1 : 0 });
-    this.fullscreen(a1.fb, 1, 1);
+    this.meterDt = (this.meterDt || 0) + dt;
+    if (this.reset || cam.instantExposure || !this.adaptNow || this.frame % 4 === 0) {
+      // 8. exposure
+      bindTex(gl, 11, image.tex);
+      P.lum.use().set({ uSrc: 11 });
+      this.fullscreen(this.lumT.fb, 64, 64);
+      bindTex(gl, 11, this.lumT.tex);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      const a0 = this.adapt[(this.meterCount || 0) & 1], a1 = this.adapt[((this.meterCount || 0) & 1) ^ 1];
+      bindTex(gl, 12, a0.tex);
+      P.adapt.use().set({ uLum: 11, uPrev: 12, uDt: this.meterDt, uReset: this.reset || cam.instantExposure ? 1 : 0 });
+      this.fullscreen(a1.fb, 1, 1);
+      this.adaptNow = a1;
+      this.meterDt = 0;
+      this.meterCount = (this.meterCount || 0) + 1;
+    }
 
     // 9. body camera
-    bindTex(gl, 11, T.disp.tex); bindTex(gl, 12, T.bloom[0].tex); bindTex(gl, 13, this.dirt); bindTex(gl, 14, a1.tex);
+    bindTex(gl, 11, image.tex); bindTex(gl, 12, T.bloom[0].tex); bindTex(gl, 13, this.dirt); bindTex(gl, 14, this.adaptNow.tex);
     P.final.use().set({
       uHdr: 11, uBloom: 12, uDirt: 13, uAdapt: 14, uDepth: 10, uInvViewProj: C.invClean, uPrevViewProj: prevVP,
       uAspect: C.aspect, uBodycam: cam.bodycam ? 1 : 0, uFrame: this.frame, uHdrOut: out.hdr ? 1 : 0,
