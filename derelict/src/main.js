@@ -1,3 +1,4 @@
+import { loadSettings, clearSettings, assetLimits, initSettings } from './settings.js';
 // Boot, main loop, overlay, HDR output, device presets and QA hooks.
 import { loadAssets } from './assets.js';
 import { Renderer, QUALITY, LAYER_ORDER } from './renderer.js';
@@ -47,6 +48,7 @@ async function boot() {
   gl.getExtension('OES_texture_float_linear');
   canvas.addEventListener('webglcontextlost', e => {
     e.preventDefault();
+    clearSettings();   // never keep settings that may have caused the loss
     // out of graphics memory on a phone: retry once with the light preset
     if (isTouch && !params.has('quality') && !sessionStorage.getItem('derelict-safe')) {
       sessionStorage.setItem('derelict-safe', '1');
@@ -62,12 +64,13 @@ async function boot() {
   const software = /swiftshader|llvmpipe|software/i.test(gpu);
   let quality = QUALITY[params.get('quality')] ? params.get('quality') : isTouch ? (sessionStorage.getItem('derelict-safe') ? 'low' : 'phone') : software ? 'medium' : 'high';
 
+  const gfx = loadSettings();
   const base = params.get('assets') || 'assets/';
   // phones with little memory keep the screen resolution but load half-size textures and lightmap
   const limits = quality === 'phone' && (navigator.deviceMemory || 8) <= 4
     ? { ...QUALITY.phone, texSize: 512, lightmapSize: 2048, decalSize: 2048 } : QUALITY[quality];
   $('status').textContent = 'loading scene…';
-  const assets = await loadAssets(gl, base, f => { $('bar').firstElementChild.style.width = `${f * 85}%`; }, limits);
+  const assets = await loadAssets(gl, base, f => { $('bar').firstElementChild.style.width = `${f * 85}%`; }, assetLimits(gfx, limits));
   $('status').textContent = 'filtering reflections, casting sun shadows…';
   await new Promise(r => setTimeout(r, 30));
   const renderer = new Renderer(gl, assets, quality);
@@ -184,9 +187,21 @@ async function boot() {
   let fpsCap = 60, ceiling = 1, nextAt = 0, last = performance.now(), frameMs = 16.7, adaptAt = 0, shown = 0, elapsed = 0, titleFrames = 0;
   window.__app = { renderer, player, assets, out, gpu, toast };
 
+  let autoRes = true;
+  const bias = out.exposureBias;
+  const countFrame = initSettings(gfx, quality, (v, name) => {
+    autoRes = v.autoRes;
+    fpsCap = v.fps; ceiling = 1; renderer.scale = fixedScale || 1; frameMs = 1000 / (v.fps || 60);
+    if (name !== renderer.quality.name || name === 'custom') renderer.setQuality(name);
+    renderer.density = v.shafts === 0 ? 0 : 0.018;
+    out.exposureBias = bias + v.bright;
+    bodycam = v.bodycam;
+    renderer.reset = true;
+  });
+
   const frame = now => {
     // phones: no more than 60 frames a second, whatever the screen refreshes at
-    if (isTouch && !view) {
+    if (isTouch && !view && fpsCap) {
       if (now < nextAt - 3) { requestAnimationFrame(frame); return; }
       nextAt = Math.max(nextAt + 1000 / fpsCap, now);
     }
@@ -209,16 +224,17 @@ async function boot() {
     cam.torch = player.torch || params.get('torch') === '1' ? 14 : 0;
     cam.fade = view ? 1 : Math.min(1, elapsed / 1.2);
     renderer.render(cam, view ? 1 / 60 : dt, out);
+    countFrame(now);
     shown++;
     if (!view && !paused) sound.update(elapsed, { exertion: player.exertion, breathPhase: player.breath, yaw: player.camYaw, turnRate: player.yawRate });
     if (!paused) hud(dt, 1000 / frameMs); else if (stampSec < 0) hud(0);
 
     // adaptive resolution, aiming at 60 fps. A level that proved too slow is not tried again, so the rate
     // does not swing; a phone that cannot hold 60 even at the floor is locked to an even 30 instead.
-    if (!view && !fixedScale && !software && !paused && shown > 30) {
+    if (autoRes && !view && !fixedScale && !software && !paused && shown > 30) {
       frameMs += (raw - frameMs) * 0.05;
       if (now > adaptAt) {
-        const min = renderer.quality.minScale, budget = 1000 / fpsCap;
+        const min = renderer.quality.minScale, budget = 1000 / (fpsCap || 60);
         if (frameMs > budget * 1.17 && renderer.scale > min) {
           renderer.scale = Math.max(min, renderer.scale - 0.08); ceiling = renderer.scale; adaptAt = now + 1200;
         } else if (isTouch && fpsCap === 60 && frameMs > 24) {
