@@ -47,6 +47,12 @@ async function boot() {
   gl.getExtension('OES_texture_float_linear');
   canvas.addEventListener('webglcontextlost', e => {
     e.preventDefault();
+    // out of graphics memory on a phone: retry once with the light preset
+    if (isTouch && !params.has('quality') && !sessionStorage.getItem('derelict-safe')) {
+      sessionStorage.setItem('derelict-safe', '1');
+      location.reload();
+      return;
+    }
     $('start').style.display = 'flex'; $('start').classList.remove('hidden');
     fail(new Error('graphics context lost, reload the page (try ?quality=low)'));
   });
@@ -54,11 +60,14 @@ async function boot() {
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
   const gpu = dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : '';
   const software = /swiftshader|llvmpipe|software/i.test(gpu);
-  let quality = QUALITY[params.get('quality')] ? params.get('quality') : isTouch ? 'low' : software ? 'medium' : 'high';
+  let quality = QUALITY[params.get('quality')] ? params.get('quality') : isTouch ? (sessionStorage.getItem('derelict-safe') ? 'low' : 'phone') : software ? 'medium' : 'high';
 
   const base = params.get('assets') || 'assets/';
+  // phones with little memory keep the screen resolution but load half-size textures and lightmap
+  const limits = quality === 'phone' && (navigator.deviceMemory || 8) <= 4
+    ? { ...QUALITY.phone, texSize: 512, lightmapSize: 2048, decalSize: 2048 } : QUALITY[quality];
   $('status').textContent = 'loading scene…';
-  const assets = await loadAssets(gl, base, f => { $('bar').firstElementChild.style.width = `${f * 85}%`; }, QUALITY[quality]);
+  const assets = await loadAssets(gl, base, f => { $('bar').firstElementChild.style.width = `${f * 85}%`; }, limits);
   $('status').textContent = 'filtering reflections, casting sun shadows…';
   await new Promise(r => setTimeout(r, 30));
   const renderer = new Renderer(gl, assets, quality);
@@ -93,7 +102,7 @@ async function boot() {
   }
 
   const resize = () => {
-    // cap the backing store: a body cam never needed retina
+    // cap the backing store per preset
     const dpr = Math.min(devicePixelRatio || 1, renderer.quality.dpr);
     const w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
     if (canvas.width !== w || canvas.height !== h) {
@@ -130,8 +139,8 @@ async function boot() {
   const onKey = code => {
     if (code === 'KeyB') { bodycam = !bodycam; renderer.reset = true; toast(`body cam effect ${bodycam ? 'on' : 'off'}`); }
     if (code === 'KeyQ') {
-      const names = ['low', 'medium', 'high'];
-      quality = names[(names.indexOf(renderer.quality.name) + 1) % 3];
+      const names = ['low', 'phone', 'medium', 'high'];
+      quality = names[(names.indexOf(renderer.quality.name) + 1) % names.length];
       renderer.scale = fixedScale || 1;
       renderer.setQuality(quality);
       toast(`quality ${quality}`);
@@ -199,13 +208,14 @@ async function boot() {
     if (!view && !paused) sound.update(elapsed, { exertion: player.exertion, breathPhase: player.breath, yaw: player.camYaw, turnRate: player.yawRate });
     if (!paused) hud(dt, 1000 / frameMs); else if (stampSec < 0) hud(0);
 
-    // adaptive resolution, aiming at 60 fps
+    // adaptive resolution: 60 fps on desktop, 30 fps on phones (sharpness matters more there)
     if (!view && !fixedScale && !software && !paused && shown > 30) {
       frameMs += (raw - frameMs) * 0.05;
       if (now > adaptAt) {
         const min = renderer.quality.minScale;
-        if (frameMs > 19.5 && renderer.scale > min) { renderer.scale = Math.max(min, renderer.scale - 0.08); adaptAt = now + 800; }
-        else if (frameMs < 17.2 && renderer.scale < 1) { renderer.scale = Math.min(1, renderer.scale + 0.05); adaptAt = now + 3000; }
+        const slow = isTouch ? 37 : 19.5, fast = isTouch ? 31 : 17.2;
+        if (frameMs > slow && renderer.scale > min) { renderer.scale = Math.max(min, renderer.scale - 0.08); adaptAt = now + 800; }
+        else if (frameMs < fast && renderer.scale < 1) { renderer.scale = Math.min(1, renderer.scale + 0.05); adaptAt = now + 3000; }
       }
     }
     if (view && shown >= settle) {

@@ -14,7 +14,6 @@ aapt package -f -M "$ROOT/android/AndroidManifest.xml" -S "$ROOT/android/res" -I
   --min-sdk-version 24 --target-sdk-version 34 -F "$W/base.apk"
 # Added with zip, not aapt: aapt silently unpacks *.gz assets.
 cp -r "$ROOT/index.html" "$ROOT/src" "$ROOT/assets" "$W/root/assets/"
-"${PYTHON:-python3}" "$ROOT/android/shrink.py" "$W/root/assets/assets"  # needs numpy + pillow
 (cd "$W/root" && zip -q -r "$W/base.apk" classes.dex && zip -q -r -0 "$W/base.apk" assets)
 zipalign -f 4 "$W/base.apk" "$W/aligned.apk"
 [ -f "$KEYSTORE" ] || keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \

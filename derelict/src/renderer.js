@@ -5,10 +5,12 @@ import { FULLSCREEN_VS } from './shaders/common.js';
 import { SCENE_VS, SCENE_FS, SHADOW_FS, GLASS_FS, SKY_FS } from './shaders/scene.js';
 import * as S from './shaders/screen.js';
 
-// 'low' is the phone preset. The first four load-time limits only apply when the page is (re)loaded.
+// 'phone' is the default on touch devices: sharp first, cheap effects. 'low' is the fallback. The first four load-time limits only apply when the page is (re)loaded.
 export const QUALITY = {
   low: { name: 'low', texSize: 512, lightmapSize: 2048, decalSize: 2048, aniso: 4, parallel: 2,
     shadow: 2048, pcf: 6, blocker: 4, vol: 10, ao: 0, motes: 600, bloom: 5, maxScale: 0.8, minScale: 0.45, maxPixels: 0.75e6, dpr: 1.25, lightPost: true, prefilter: 64 },
+  phone: { name: 'phone', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 2,
+    shadow: 4096, pcf: 10, blocker: 8, vol: 16, ao: 0, motes: 1400, bloom: 6, maxScale: 1.0, minScale: 0.8, maxPixels: 2.4e6, dpr: 2.25, lightPost: false, prefilter: 96 },
   medium: { name: 'medium', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
     shadow: 3072, pcf: 14, blocker: 10, vol: 24, ao: 10, motes: 2600, bloom: 7, maxScale: 1.0, minScale: 0.5, maxPixels: 1.7e6, dpr: 1.5, lightPost: false, prefilter: 128 },
   high: { name: 'high', texSize: 1024, lightmapSize: 4096, decalSize: 4096, aniso: 8, parallel: 4,
