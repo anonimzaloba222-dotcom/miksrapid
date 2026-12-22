@@ -41,7 +41,23 @@ public class MainActivity extends Activity {
             }
         });
         setContentView(web);
+        boostPerformance();
         web.loadUrl("https://" + HOST + "/index.html?touch=1");
+    }
+
+    /** Steady clocks instead of a fast start followed by thermal throttling, and keep the renderer process alive.
+     *  Both are newer than the SDK jar this is compiled against, hence reflection. */
+    private void boostPerformance() {
+        try {
+            android.view.Window.class.getMethod("setSustainedPerformanceMode", boolean.class).invoke(getWindow(), true);
+        } catch (Exception ignored) {
+            // not available on this Android version
+        }
+        try {
+            WebView.class.getMethod("setRendererPriorityPolicy", int.class, boolean.class).invoke(web, 2, true);
+        } catch (Exception ignored) {
+            // not available on this Android version
+        }
     }
 
     private static WebResourceResponse missing() {
