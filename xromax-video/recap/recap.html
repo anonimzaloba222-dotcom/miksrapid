@@ -1,0 +1,219 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#04101f;color:#fff;font-family:'Inter Display',Inter,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:geometricPrecision;font-feature-settings:'ss01','cv11'}
+canvas,.layer{position:absolute;left:0;top:0;width:1080px;height:1920px}
+.a{position:absolute;white-space:nowrap}
+.kicker{font-size:30px;font-weight:600;letter-spacing:7px;text-transform:uppercase;color:#bfe6ff}
+.title{font-size:96px;font-weight:600;letter-spacing:-3.2px;line-height:104px;text-shadow:0 4px 30px rgba(2,14,32,.35)}
+.body{font-size:40px;font-weight:450;letter-spacing:-.4px;color:rgba(255,255,255,.86);line-height:56px}
+.num{font-weight:700;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#fff 30%,#a9dcff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.ghost{position:absolute}
+.note{left:0;right:0;top:1836px;text-align:center;font-size:24px;color:rgba(255,255,255,.62);letter-spacing:.3px}
+</style></head><body>
+<canvas id="bg" width="1080" height="1920"></canvas>
+<div id="ui" class="layer"></div>
+<div id="chrome" class="layer"></div>
+<script>
+const $=id=>document.getElementById(id);
+const clamp=(x,a=0,b=1)=>Math.min(b,Math.max(a,x));
+const P=(t,a,d)=>clamp((t-a)/d);
+const out=x=>1-Math.pow(1-x,4), io=x=>x<.5?4*x*x*x:1-Math.pow(-2*x+2,3)/2;
+const DUR=30;
+// scene starts sit on the music's 0.6 s beat
+const SC=[{at:0,bg:'sky'},{at:3.6,bg:'alps'},{at:8.4,bg:'road'},{at:13.2,bg:'lake'},{at:18,bg:'castle'},{at:22.8,bg:'hills'},{at:26.4,bg:'sky'}];
+const TR=.85;
+
+// appear: rise + fade, leaves upward just before the next scene
+function el(html,x,y,delay,t,s,end,cls='',style=''){
+  const p=out(P(t,s+delay,.8)), q=io(P(t,end-.3,.42));
+  const o=p*(1-q); if(o<=0.002)return '';
+  return `<div class="a ${cls}" style="left:${x}px;top:${y}px;opacity:${o};transform:translateY(${(1-p)*56-q*44}px);filter:blur(${(1-p)*9+q*6}px);${style}">${html}</div>`;
+}
+const centred='left:0;right:0;text-align:center;';
+const fmt=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,' ');
+const count=(t,a,d,v)=>fmt(v*out(P(t,a,d)));
+
+let frames=[];
+function ghost(t,x,y,w,o=1,amp=1){
+  const i=Math.round((Math.sin(t*1.25)*.5*amp+.5)*(frames.length-1));
+  const h=w*880/800, bob=Math.sin(t*1.9)*w*.022;
+  return `<img class="ghost" src="${frames[i].src}" style="left:${x-w/2}px;top:${y-h/2+bob}px;width:${w}px;opacity:${o};filter:drop-shadow(0 ${w*.07}px ${w*.09}px rgba(3,16,40,.45))">`;
+}
+
+// ---- scenes: return {html, glass:[{x,y,w,h,r,a}]}
+const card=(t,s,end,delay,x,y,w,h,r=56)=>{const p=out(P(t,s+delay,.9)),q=io(P(t,end-.3,.42));
+  return {x,y:y+(1-p)*90-q*40,w,h,r,a:p*(1-q)};};
+
+const scenes=[
+ (t,s,e)=>({html:
+   ghost(t,540,650,560,out(P(t,.15,1))*(1-io(P(t,e-.3,.42))))+
+   el('X R O M A X',0,1000,.35,t,s,e,'kicker',centred)+
+   el('2026',0,1070,.5,t,s,e,'num',centred+'font-size:330px;letter-spacing:-14px;line-height:360px')+
+   el('Ваш год<br>с XroMax',0,1450,.95,t,s,e,'title',centred), glass:[]}),
+
+ (t,s,e)=>{const months=[34,41,47,52,61,58,49,66,82,100,91,77],L=['Я','Ф','М','А','М','И','И','А','С','О','Н','Д'];
+   const c=card(t,s,e,.35,72,1060,936,620);
+   return {html:
+    el('Ваши вопросы',88,250,.1,t,s,e,'kicker')+
+    el(count(t,s+.35,1.9,1248),80,330,.22,t,s,e,'num','font-size:310px;letter-spacing:-12px;line-height:330px')+
+    el('раз вы спросили<br>«а что, если…»',88,690,.45,t,s,e,'title')+
+    el('В среднем 3–4 вопроса каждый день',132,c.y-1060+1108,.7,t,s,e,'body')+
+    months.map((v,i)=>{const g=out(P(t,s+.8+i*.07,.9)),hh=360*v/100*g,x=132+i*69;const top=i===9;
+      return el(`<div style="width:46px;height:${hh}px;margin-top:${360-hh}px;border-radius:23px;background:${top?'linear-gradient(180deg,#fff,#6fd0ff)':'rgba(255,255,255,.30)'};box-shadow:${top?'0 0 40px rgba(120,205,255,.75)':'none'}"></div><div style="width:46px;text-align:center;font-size:24px;margin-top:18px;color:rgba(255,255,255,.7)">${L[i]}</div>`,x,1210,.5,t,s,e);}).join(''),
+    glass:[c]};},
+
+ (t,s,e)=>{const items=[['Идеи и проекты',32],['Учёба',24],['Работа',19],['Код',14],['Путешествия',11]];
+   return {html:
+    el('Ваши темы',88,250,.1,t,s,e,'kicker')+
+    el('О чём вы думали<br>больше всего',88,320,.22,t,s,e,'title')+
+    items.map(([n,v],i)=>{const d=.55+i*.16,y=640+i*200,g=out(P(t,s+d+.25,1.1));
+      return el(`<span style="font-weight:700;opacity:.55">${i+1}</span>`,132,y+48,d,t,s,e,'','font-size:60px')+
+        el(n,232,y+30,d,t,s,e,'','font-size:52px;font-weight:600;letter-spacing:-1px')+
+        el(Math.round(v*g)+'%',760,y+30,d,t,s,e,'num','width:190px;text-align:right;font-size:52px;line-height:64px')+
+        el(`<div style="width:718px;height:12px;border-radius:6px;background:rgba(255,255,255,.18)"><div style="width:${718*v/32*g}px;height:12px;border-radius:6px;background:linear-gradient(90deg,#6fd0ff,#fff)"></div></div>`,232,y+114,d,t,s,e);}).join(''),
+    glass:items.map((_,i)=>card(t,s,e,.45+i*.16,72,640+i*200,936,172,44))};},
+
+ (t,s,e)=>{const c=card(t,s,e,.4,72,760,936,880);
+   let grid='';for(let i=0;i<35;i++){const day=i-2,col=i%7,row=Math.floor(i/7);
+     const v=day<1||day>31?0:.22+.78*Math.abs(Math.sin(day*12.9)*.6+Math.sin(day*3.1)*.4);
+     const g=out(P(t,s+.75+(col+row)*.055,.6)),best=day===17;
+     grid+=el(`<div style="width:96px;height:96px;border-radius:26px;transform:scale(${.55+.45*g});opacity:${g};background:${best?'#fff':v?`rgba(150,218,255,${.12+v*.62})`:'rgba(255,255,255,.06)'};box-shadow:${best?'0 0 46px rgba(160,220,255,.95)':'none'};color:${best?'#0a3566':'#fff'};font-size:30px;font-weight:600;text-align:center;line-height:96px">${day>=1&&day<=31?day:''}</div>`,120+col*124,c.y-760+828+row*122,.4,t,s,e);}
+   return {html:
+    el('Самый яркий месяц',88,250,.1,t,s,e,'kicker')+
+    el('Октябрь',80,320,.22,t,s,e,'num','font-size:220px;letter-spacing:-9px;line-height:260px')+
+    el('17 октября — ваш день прорыва',88,610,.5,t,s,e,'body','font-size:44px')+
+    grid+el('165 вопросов за месяц',0,c.y-760+1500,1.5,t,s,e,'body',centred), glass:[c]};},
+
+ (t,s,e)=>{const c=card(t,s,e,.35,72,520,936,1180,72);const y=c.y-520;
+   return {html:
+    el('Ваш стиль года',88,250,.1,t,s,e,'kicker')+
+    el('Кто вы в 2026?',88,320,.22,t,s,e,'title')+
+    ghost(t,540,y+820,430,out(P(t,s+.6,.9))*(1-io(P(t,e-.3,.42))),.8)+
+    el('Исследователь',0,y+1090,1.05,t,s,e,'num',centred+'font-size:124px;letter-spacing:-4px;line-height:150px')+
+    el('Вы задаёте вопросы глубже<br>и доводите идеи до дела',0,y+1280,1.35,t,s,e,'body',centred)+
+    ['Любопытство','Смелость','Фокус'].map((w,i)=>el(`<div style="width:262px;height:82px;line-height:80px;text-align:center;border-radius:41px;background:rgba(255,255,255,.14);border:1.5px solid rgba(255,255,255,.45);font-size:31px;font-weight:600">${w}</div>`,120+i*289,y+1470,1.6+i*.14,t,s,e)).join(''),
+    glass:[c]};},
+
+ (t,s,e)=>{const tiles=[['1 248','вопросов'],['312','идей'],['48','планов'],['№1','тема: идеи']];
+   return {html:
+    el('Итоги 2026',88,300,.05,t,s,e,'kicker')+
+    el('Отличный год.',88,370,.15,t,s,e,'title')+
+    tiles.map(([n,l],i)=>{const x=72+(i%2)*480,y=600+Math.floor(i/2)*400,d=.3+i*.12;
+      return el(n,x+52,y+62,d,t,s,e,'num','font-size:140px;letter-spacing:-5px;line-height:160px')+el(l,x+56,y+242,d+.08,t,s,e,'body');}).join('')+
+    el('Октябрь · Исследователь',0,1478,.9,t,s,e,'',centred+'font-size:46px;font-weight:600;letter-spacing:-.6px'),
+    glass:[...tiles.map((_,i)=>card(t,s,e,.25+i*.12,72+(i%2)*480,600+Math.floor(i/2)*400,456,376,52)),card(t,s,e,.8,72,1428,936,156,78)]};},
+
+ (t,s,e)=>{const c=card(t,s,99,.2,72,330,936,1290,84);
+   const cta=out(P(t,s+1.3,.9)),pulse=1+.018*Math.sin(t*5);
+   return {html:
+    ghost(t,540,c.y+350,470,out(P(t,s+.25,.9)),.7)+
+    el('XroMax',0,c.y+610,.45,t,s,99,'num',centred+'font-size:200px;letter-spacing:-9px;line-height:240px')+
+    el('Будущее интеллекта.',0,c.y+870,.75,t,s,99,'',centred+'font-size:64px;font-weight:500;letter-spacing:-1.4px')+
+    `<div class="a" style="left:190px;top:${c.y+1050+(1-cta)*50}px;width:700px;height:136px;line-height:136px;border-radius:68px;text-align:center;font-size:44px;font-weight:700;color:#06305f;background:linear-gradient(180deg,#fff,#d8efff);opacity:${cta};transform:scale(${pulse});box-shadow:0 20px 60px rgba(3,30,70,.45),0 0 ${40+20*Math.sin(t*5)}px rgba(150,215,255,.55)">Начните свой 2027 →</div>`,
+    glass:[c]};},
+];
+
+// ---- WebGL: photographs, liquid-lens transitions, real refraction glass
+const FRAG=`precision highp float;
+uniform sampler2D A,Ab,B,Bb;uniform float p,za,zb,dim;uniform vec4 box[8];uniform vec2 prm[8];
+const vec2 R=vec2(1080.,1920.);
+float rr(vec2 q,vec4 b,float r){vec2 d=abs(q-b.xy)-b.zw+r;return length(max(d,0.))+min(max(d.x,d.y),0.)-r;}
+vec2 kb(vec2 px,float z){return clamp((px-R*vec2(.5,.56))/z/R+vec2(.5,.56),.001,.999);}
+vec3 pick(vec2 px,float m,float soft){
+  return m>.5?mix(texture2D(B,kb(px,zb)).rgb,texture2D(Bb,kb(px,zb)).rgb,soft)
+             :mix(texture2D(A,kb(px,za)).rgb,texture2D(Ab,kb(px,za)).rgb,soft);}
+// photo under the lens wipe
+vec3 scene(vec2 px,float soft){
+  if(p<=0.)return pick(px,0.,soft);
+  vec2 c=vec2(540.,1980.);float d=length(px-c)-p*2450.;
+  vec2 n=normalize(px-c);
+  float edge=exp(-pow(d/110.,2.));
+  vec2 off=-n*edge*150.*sin(3.14159*min(p,1.));
+  float m=step(d,0.);
+  vec3 col;col.r=pick(px+off*.9,m,soft).r;col.g=pick(px+off,m,soft).g;col.b=pick(px+off*1.12,m,soft).b;
+  col+=exp(-pow((d+6.)/9.,2.))*.55+exp(-pow(d/70.,2.))*.10;
+  return col;
+}
+vec3 grade(vec3 c,float y){
+  float l=dot(c,vec3(.3,.6,.1));
+  c=mix(c,c*vec3(.90,.99,1.10),.55);
+  float k=1.-dim*(.34+.30*smoothstep(.55,0.,y)+.22*smoothstep(.62,1.,y));
+  return mix(vec3(l),c,1.08)*k;
+}
+void main(){
+  vec2 q=vec2(gl_FragCoord.x,1920.-gl_FragCoord.y);
+  vec3 bg=grade(scene(q,0.),q.y/1920.);
+  float d=1e4,a=0.,sh=1e4;vec4 bb=vec4(0.);float br=0.;
+  for(int i=0;i<8;i++){if(prm[i].y<=.001)continue;
+    float e=rr(q,box[i],prm[i].x);
+    sh=min(sh,rr(q-vec2(0.,30.),box[i],prm[i].x)+(1.-prm[i].y)*200.);
+    if(e<d){d=e;a=prm[i].y;bb=box[i];br=prm[i].x;}}
+  bg*=1.-.28*exp(-max(sh,0.)/44.)*step(0.,d);
+  if(d>1.5||a<=.001){gl_FragColor=vec4(bg,1.);return;}
+  vec2 g=vec2(rr(q+vec2(2.,0.),bb,br)-rr(q-vec2(2.,0.),bb,br),rr(q+vec2(0.,2.),bb,br)-rr(q-vec2(0.,2.),bb,br));
+  vec2 n=g/max(length(g),1e-4);
+  float h=clamp(-d/56.,0.,1.),bend=pow(1.-h,2.6);
+  vec2 off=-n*bend*92.;
+  float soft=smoothstep(.1,.9,h);
+  vec3 c;c.r=scene(q+off*.9,soft).r;c.g=scene(q+off,soft).g;c.b=scene(q+off*1.12,soft).b;
+  c=grade(c,q.y/1920.);
+  float l=dot(c,vec3(.3,.6,.1));c=mix(vec3(l),c,1.18);
+  c=mix(c,vec3(.02,.10,.22),.38*soft);
+  c+=mix(.085,.02,clamp((q.y-bb.y)/bb.w*.5+.5,0.,1.))*soft;
+  float rim=smoothstep(-5.,-.5,d),k=dot(n,normalize(vec2(-.5,-.86)));
+  c+=rim*(.12+.75*pow(max(k,0.),2.5)+.40*pow(max(-k,0.),4.));
+  c+=pow(1.-h,7.)*.08;
+  gl_FragColor=vec4(mix(bg,mix(c,bg,smoothstep(-.8,1.2,d)),a),1.);
+}`;
+let gl,prog,tex={},U=n=>gl.getUniformLocation(prog,n);
+function upload(img){const t=gl.createTexture();gl.bindTexture(gl.TEXTURE_2D,t);
+  for(const [k,v] of [[gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE],[gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE],[gl.TEXTURE_MIN_FILTER,gl.LINEAR],[gl.TEXTURE_MAG_FILTER,gl.LINEAR]])gl.texParameteri(gl.TEXTURE_2D,k,v);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGB,gl.RGB,gl.UNSIGNED_BYTE,img);return t;}
+
+window.init=async function(n){
+  const load=async src=>{const i=new Image();i.src=src;await i.decode();return i;};
+  gl=$('bg').getContext('webgl',{preserveDrawingBuffer:true});prog=gl.createProgram();
+  for(const [ty,code] of [[gl.VERTEX_SHADER,'attribute vec2 a;void main(){gl_Position=vec4(a,0,1);}'],[gl.FRAGMENT_SHADER,FRAG]]){
+    const s=gl.createShader(ty);gl.shaderSource(s,code);gl.compileShader(s);
+    if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw gl.getShaderInfoLog(s);gl.attachShader(prog,s);}
+  gl.linkProgram(prog);gl.useProgram(prog);
+  const b=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,b);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const l=gl.getAttribLocation(prog,'a');gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,2,gl.FLOAT,false,0,0);
+  for(const name of new Set(SC.map(s=>s.bg))){
+    const img=await load('wall/'+name+'.jpg');
+    const soft=document.createElement('canvas');soft.width=270;soft.height=480;const x=soft.getContext('2d');
+    x.filter='blur(8px)';x.drawImage(img,-20,-36,310,552);
+    tex[name]=[upload(img),upload(soft)];
+  }
+  for(let i=0;i<n;i++)frames.push(await load(`ghost/g${String(i).padStart(2,'0')}.png`));
+  await document.fonts.ready;
+};
+
+window.render=async function(t){
+  let i=0;while(i<SC.length-1&&t>=SC[i+1].at)i++;
+  const s=SC[i].at,e=i<SC.length-1?SC[i+1].at:DUR+9;
+  const sc=scenes[i](t,s,e);
+  $('ui').innerHTML=sc.html;
+  // transition into the next photo straddles the cut
+  let a=i,p=0;
+  if(i<SC.length-1&&t>e-TR/2){p=io(P(t,e-TR/2,TR));}
+  if(i>0&&t<s+TR/2){a=i-1;p=io(P(t,s-TR/2,TR));}
+  const zoom=k=>1.04+.016*Math.max(0,t-SC[k].at+TR/2);
+  const A=tex[SC[a].bg],B=tex[SC[Math.min(a+1,SC.length-1)].bg];
+  [[A[0],'A'],[A[1],'Ab'],[B[0],'B'],[B[1],'Bb']].forEach(([tx,n],u)=>{gl.activeTexture(gl.TEXTURE0+u);gl.bindTexture(gl.TEXTURE_2D,tx);gl.uniform1i(U(n),u);});
+  gl.uniform1f(U('p'),p);gl.uniform1f(U('za'),zoom(a));gl.uniform1f(U('zb'),zoom(Math.min(a+1,SC.length-1)));
+  gl.uniform1f(U('dim'),i===0?.42:.76);
+  const box=new Float32Array(32),prm=new Float32Array(16);
+  sc.glass.forEach((g,k)=>{box.set([g.x+g.w/2,g.y+g.h/2,g.w/2,g.h/2],k*4);prm.set([g.r,g.a],k*2);});
+  gl.uniform4fv(U('box'),box);gl.uniform2fv(U('prm'),prm);
+  gl.viewport(0,0,1080,1920);gl.drawArrays(gl.TRIANGLES,0,3);
+  // story bar, brand line, honesty note
+  const bars=SC.map((c,k)=>{const end=k<SC.length-1?SC[k+1].at:DUR;
+    return `<div style="flex:${end-c.at};height:7px;border-radius:4px;background:rgba(255,255,255,.28);overflow:hidden"><div style="height:7px;width:${100*P(t,c.at,end-c.at)}%;background:#fff"></div></div>`;}).join('');
+  $('chrome').innerHTML=`<div class="a" style="left:72px;width:936px;top:64px;display:flex;gap:10px">${bars}</div>`+
+    (i>0&&i<6?ghost(t,108,140,70,.95,.4)+`<div class="a" style="left:158px;top:119px;font-size:34px;font-weight:600;letter-spacing:-.6px">XroMax</div><div class="a" style="right:80px;top:125px;font-size:26px;font-weight:600;letter-spacing:4px;opacity:.7">ИТОГИ 2026</div>`:'')+
+    (i>0&&i<6?`<div class="a note">Пример персональных итогов · демонстрационные данные</div>`:'');
+  await Promise.all([...document.images].map(m=>m.decode().catch(()=>{})));
+  $('bg').style.opacity=P(t,0,.5);
+};
+</script></body></html>

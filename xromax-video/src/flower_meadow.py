@@ -1,7 +1,8 @@
 """Flower meadow wallpaper.  usage: blender -b -noaudio -P flower_meadow.py -- <sky.hdr> <out.png> <samples>"""
 import bpy, bmesh, sys, math, random
 from mathutils import Vector
-HDR, OUT, SPP = sys.argv[sys.argv.index('--')+1:]
+HDR, OUT, SPP, *SIZE = sys.argv[sys.argv.index('--')+1:]
+RES = tuple(map(int, SIZE)) if SIZE else (1800, 1200)
 random.seed(11)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -109,7 +110,8 @@ c = bpy.data.cameras.new('c'); c.lens = 32; cam = bpy.data.objects.new('c', c); 
 cam.location = (0,-2.0,1.75); cam.rotation_euler = (math.radians(86), 0, 0)
 c.dof.use_dof = True; c.dof.focus_distance = 3.6; c.dof.aperture_fstop = 1.4
 sc.render.engine = 'CYCLES'; sc.cycles.samples = int(SPP); sc.cycles.use_denoising = True
-sc.render.resolution_x, sc.render.resolution_y = 1800, 1200
+sc.render.resolution_x, sc.render.resolution_y = RES
+if RES[1] > RES[0]: c.lens = 27
 sc.view_settings.view_transform = 'Standard'; sc.view_settings.look = 'None'; sc.view_settings.exposure = -0.1
 sc.render.image_settings.file_format = 'PNG'; sc.render.filepath = OUT
 bpy.ops.render.render(write_still=True)

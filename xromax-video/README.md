@@ -20,3 +20,19 @@
 
 ## Пересборка
     BLENDER=/path/to/blender src/build.sh /tmp/xromax-work
+
+## Вторая версия: «Итоги 2026»
+
+`XroMax_itogi_2026_1080x1920.mp4` — полноэкранный ролик на русском, 30 с, без монитора и стола:
+3D-призрак, стеклянные карточки и переходы-линзы поверх фотографий Poly Haven.
+
+Все цифры в ролике (вопросы, темы, месяц) — придуманный пример, это подписано на экране.
+
+Сборка (пути абсолютные; `$W` — рабочая папка, панорамы скачивает `src/assets.py`):
+
+    python3 src/assets.py $W
+    python3 recap/walls.py $W/assets/hdri $W/recap/wall        # папку wall создать заранее
+    blender -b -noaudio -P recap/ghost.py -- $W/recap/ghost 61 40
+    python3 recap/shoot.py $W/recap
+    python3 recap/sound.py $W/recap/audio.wav
+    ffmpeg -framerate 30 -i $W/recap/frames/%04d.jpg -i $W/recap/audio.wav -c:v libx264 -crf 18 -pix_fmt yuv420p -af loudnorm=I=-14:TP=-1.5 -ar 48000 -c:a aac -t 30 out.mp4
