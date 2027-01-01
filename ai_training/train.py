@@ -39,6 +39,8 @@ def get_args(argv=None):
     p.add_argument("--max-seconds", type=float, help="stop after this much training time")
     p.add_argument("--short-steps", type=float, default=0.5,
                    help="share of training that uses half the context length")
+    p.add_argument("--per-head-muon", action="store_true")
+    p.add_argument("--ema", type=float, default=0.0, help="decay of the weight average used for evaluation, e.g. 0.99")
     p.add_argument("--lr", type=float, default=6e-3)
     p.add_argument("--muon-lr", type=float, default=0.02)
     p.add_argument("--eval-every", type=int, default=100)
@@ -103,14 +105,19 @@ def main(argv=None):
                     kv_heads=args.kv_heads, max_len=args.max_len, arch=args.arch,
                     experts=args.experts, top_k=args.top_k, window=args.window)
     model = Model(config).to(device)
-    optimizer = build_optimizer(model, args.optimizer, args.lr, args.muon_lr)
+    optimizer = build_optimizer(model, args.optimizer, args.lr, args.muon_lr, per_head=args.per_head_muon)
     start = 0
+    average = [p.detach().clone() for p in model.parameters()] if args.ema else None
     ckpt = out / "ckpt.pt"
     if args.resume and ckpt.exists():
         state = torch.load(ckpt, map_location=device, weights_only=True)
         if state.get("tokenizer") != tokenizer.spec:
             raise SystemExit("checkpoint was trained with a different tokenizer")
-        model.load_state_dict(state["model"])
+        model.load_state_dict(state.get("raw_model", state["model"]))
+        if average:
+            shadow = Model(config).to(device)
+            shadow.load_state_dict(state["model"])
+            average = [p.detach().clone() for p in shadow.parameters()]
         optimizer.load_state_dict(state["optimizer"])
         start = state["step"]
     net = DDP(model, device_ids=[local] if cuda else None) if ddp else model
@@ -147,6 +154,9 @@ def main(argv=None):
         if not torch.isfinite(norm):
             raise RuntimeError(f"non-finite gradient at step {step}")
         optimizer.step()
+        if average:
+            with torch.no_grad():
+                torch._foreach_lerp_(average, list(model.parameters()), 1 - min(args.ema, (step + 1) / (step + 10)))
         train_time += time.perf_counter() - t0
 
         done = step + 1
@@ -157,6 +167,12 @@ def main(argv=None):
                 dist.all_reduce(elapsed, op=dist.ReduceOp.MAX)
             finished = finished or elapsed.item() >= args.max_seconds
         if rank == 0 and (done % args.eval_every == 0 or finished):
+            extra = {}
+            if average:
+                extra["raw_model"] = {k: v.detach().clone() for k, v in model.state_dict().items()}
+                with torch.no_grad():
+                    for p, a in zip(model.parameters(), average):
+                        p.copy_(a)
             val = evaluate(model, data / "val.bin", args, device, amp)
             world = dist.get_world_size() if ddp else 1
             speed = tokens * world / train_time
@@ -167,8 +183,10 @@ def main(argv=None):
             print(f"step {done:5d}  val_loss {val:.4f}  bits/byte {bits:.3f}  train_time {train_time:.1f}s  tok/s {speed:.0f}{memory}", flush=True)
             torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                         "step": done, "config": asdict(config),
-                        "tokenizer": tokenizer.spec}, out / "ckpt.tmp")
+                        "tokenizer": tokenizer.spec, **extra}, out / "ckpt.tmp")
             os.replace(out / "ckpt.tmp", ckpt)
+            if average:
+                model.load_state_dict(extra["raw_model"])
             (out / "history.json").write_text(json.dumps(history))
         if finished:
             break

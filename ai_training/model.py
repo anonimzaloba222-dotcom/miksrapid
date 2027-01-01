@@ -28,10 +28,10 @@ class RMSNorm(nn.Module):
         return F.rms_norm(x, (x.size(-1),), self.weight, 1e-5)
 
 
-def rotary(x, base=10000.0):
+def rotary(x, offset=0, base=10000.0):
     t, d = x.size(-2), x.size(-1)
     inv = base ** (-torch.arange(0, d, 2, device=x.device).float() / d)
-    ang = torch.outer(torch.arange(t, device=x.device).float(), inv)
+    ang = torch.outer(torch.arange(offset, offset + t, device=x.device).float(), inv)
     cos, sin = ang.cos().to(x.dtype), ang.sin().to(x.dtype)
     a, b = x[..., 0::2], x[..., 1::2]
     return torch.stack((a * cos - b * sin, a * sin + b * cos), -1).flatten(-2)
@@ -53,15 +53,24 @@ class Attention(nn.Module):
             self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
         self.sink = nn.Parameter(torch.zeros(c.heads)) if c.arch == "oss" else None
 
-    def forward(self, x):
+    def forward(self, x, cache=None):
         b, t, d = x.shape
         q, k, v = (f(x).view(b, t, -1, self.hd).transpose(1, 2) for f in (self.q, self.k, self.v))
+        past = 0
         if self.modern:
-            q, k = rotary(self.qn(q)), rotary(self.kn(k))
+            past = cache[0].size(2) if cache else 0
+            q, k = rotary(self.qn(q), past), rotary(self.kn(k), past)
+        if cache is not None:
+            if past and t != 1:
+                raise ValueError("after the prompt the cache accepts one token at a time")
+            if past:
+                k, v = torch.cat((cache[0], k), 2), torch.cat((cache[1], v), 2)
+            cache[:] = [k, v]
+        if self.modern:
             rep = self.heads // self.kv_heads
             k, v = k.repeat_interleave(rep, 1), v.repeat_interleave(rep, 1)
         if self.sink is None:
-            y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=not past)
         else:
             y = F.scaled_dot_product_attention(F.pad(q, (0, 0)), F.pad(k, (0, 0, 1, 0)), F.pad(v, (0, 0, 1, 0)),
                                                attn_mask=self._mask(t, q))
@@ -135,8 +144,8 @@ class Block(nn.Module):
         self.attn = Attention(c, window=c.window if oss and index % 2 == 0 else None)
         self.ff = MoE(c) if oss else FeedForward(c)
 
-    def forward(self, x):
-        x = x + self.attn(self.n1(x))
+    def forward(self, x, cache=None):
+        x = x + self.attn(self.n1(x), cache)
         return x + self.ff(self.n2(x))
 
 
@@ -163,10 +172,15 @@ class Model(nn.Module):
             if getattr(m, "bias", None) is not None:
                 nn.init.zeros_(m.bias)
 
-    def forward(self, idx):
+    def forward(self, idx, cache=None):
         x = self.embed(idx)
         if self.pos is not None:
             x = x + self.pos(torch.arange(idx.size(1), device=idx.device))
-        for block in self.blocks:
-            x = block(x)
+        if cache is not None:
+            if self.config.arch != "modern":
+                raise ValueError("the cache is implemented only for arch=modern")
+            if not cache:
+                cache.extend([] for _ in self.blocks)
+        for i, block in enumerate(self.blocks):
+            x = block(x, None if cache is None else cache[i])
         return self.head(self.norm(x))

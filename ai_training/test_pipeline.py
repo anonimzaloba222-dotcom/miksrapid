@@ -12,6 +12,7 @@ import mix
 import research
 import tokenizer
 import train
+import optim
 
 
 def test_pipeline(tmp_path):
@@ -138,3 +139,26 @@ def test_time_budget_and_short_context(tmp_path):
 def test_verdict_needs_every_seed_to_win():
     assert research.verdict([2.0, 2.1], [1.8, 1.9])[1] == "keep"
     assert research.verdict([2.0, 2.1], [1.8, 2.05])[1] == "not proven"
+
+
+def test_cache_matches_full_forward():
+    torch.manual_seed(0)
+    model = bench.Model(bench.Config(dim=32, layers=2, max_len=32)).eval()
+    x = torch.randint(0, 256, (2, 12))
+    cache = []
+    steps = [model(x[:, :5], cache)] + [model(x[:, i:i + 1], cache) for i in range(5, 12)]
+    assert torch.allclose(torch.cat(steps, 1), model(x), atol=1e-5)
+
+
+def test_per_head_muon_and_ema(tmp_path):
+    model = bench.Model(bench.Config(dim=32, layers=1))
+    optimizer = optim.build_optimizer(model, "muon", per_head=True)
+    assert sorted(g["blocks"] for g in optimizer.optimizers[1].param_groups) == [1, 2, 4]
+    (tmp_path / "text.txt").write_text("hello world\n" * 2000)
+    args = ["--data", str(tmp_path / "corpus"), "--source", str(tmp_path / "text.txt"), "--out", str(tmp_path / "run"),
+            "--dim", "32", "--layers", "1", "--max-len", "64", "--batch-size", "4", "--eval-batches", "1",
+            "--ema", "0.99", "--per-head-muon", "--eval-every", "5"]
+    train.main(args + ["--steps", "5"])
+    state = torch.load(tmp_path / "run/ckpt.pt", weights_only=True)
+    assert not torch.equal(state["model"]["embed.weight"], state["raw_model"]["embed.weight"])
+    assert train.main(args + ["--steps", "10", "--resume"])[-1]["step"] == 10

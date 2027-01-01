@@ -20,10 +20,15 @@ def generate(model, prompt, max_new=200, temperature=0.0, tokenizer=Bytes()):
     ids = tokenizer.encode(prompt) + [tokenizer.sep]
     if len(ids) > model.config.max_len:
         raise ValueError(f"prompt has {len(ids)} tokens, the model reads at most {model.config.max_len}")
-    out = []
+    out, cache = [], None
+    use_cache = model.config.arch == "modern"
     for _ in range(max_new):
-        x = torch.tensor([ids[-model.config.max_len:]], device=device)
-        logits = model(x)[0, -1].float()
+        if use_cache and cache and len(ids) <= model.config.max_len:
+            window = ids[-1:]
+        else:
+            window = ids[-model.config.max_len:]
+            cache = [] if use_cache and len(ids) <= model.config.max_len else None
+        logits = model(torch.tensor([window], device=device), cache)[0, -1].float()
         if temperature > 0:
             token = torch.multinomial(torch.softmax(logits / temperature, -1), 1).item()
         else:

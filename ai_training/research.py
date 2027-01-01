@@ -8,6 +8,7 @@ import numpy as np
 import train
 
 OLD = ["--lr", "0.003", "--short-steps", "0"]
+NEW = {"per_head_muon": ["--per-head-muon"], "ema": ["--ema", "0.99"], "deeper": ["--layers", "6"]}
 HYPOTHESES = {
     "baseline": [],
     "higher_muon_lr": ["--muon-lr", "0.04"],
@@ -17,6 +18,12 @@ HYPOTHESES = {
     "bigger_batch": ["--batch-size", "64"],
     "smaller_batch": ["--batch-size", "16"],
 }
+
+
+def arguments(name, chosen):
+    if any(n in NEW for n in chosen):
+        return [] if name == "baseline" else NEW[name]
+    return OLD + HYPOTHESES[name]
 
 
 def score(history, budget):
@@ -35,16 +42,18 @@ def main(argv=None):
     p.add_argument("--out", default="runs/research")
     p.add_argument("--seconds", type=float, default=60)
     p.add_argument("--seeds", type=int, default=3)
-    p.add_argument("--only", nargs="*", choices=list(HYPOTHESES), default=list(HYPOTHESES))
+    p.add_argument("--only", nargs="*", choices=list(HYPOTHESES) + list(NEW), default=list(NEW))
     p.add_argument("--first-seed", type=int, default=0)
     args = p.parse_args(argv)
+    if any(n in NEW for n in args.only) and any(n in HYPOTHESES for n in args.only):
+        raise SystemExit("do not mix experiments on the old and the current defaults")
     names = ["baseline"] + [n for n in args.only if n != "baseline"]
     results = {n: [] for n in names}
     for seed in range(args.first_seed, args.first_seed + args.seeds):
         for name in names:
             history = train.main(["--data", args.data, "--out", f"{args.out}/{name}-{seed}", "--seed", str(seed),
                                   "--max-seconds", str(args.seconds), "--steps", "1000000",
-                                  "--eval-every", "25"] + OLD + HYPOTHESES[name])
+                                  "--eval-every", "25"] + arguments(name, args.only))
             results[name].append(score(history, args.seconds))
     for name in names:
         gain, decision = verdict(results["baseline"], results[name])

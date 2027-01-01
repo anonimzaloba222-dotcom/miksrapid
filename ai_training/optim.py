@@ -16,7 +16,7 @@ def orthogonalize(g, steps=5):
 
 class Muon(torch.optim.Optimizer):
     def __init__(self, params, lr=0.02, momentum=0.95, weight_decay=0.01):
-        super().__init__(params, dict(lr=lr, momentum=momentum, weight_decay=weight_decay))
+        super().__init__(params, dict(lr=lr, momentum=momentum, weight_decay=weight_decay, blocks=1))
 
     @torch.no_grad()
     def step(self, closure=None):
@@ -31,8 +31,9 @@ class Muon(torch.optim.Optimizer):
                     state["buf"] = torch.zeros_like(p)
                 buf = state["buf"]
                 buf.lerp_(p.grad, 1 - m)
-                update = orthogonalize(p.grad.lerp(buf, m))
-                scale = max(1.0, p.size(0) / p.size(1)) ** 0.5
+                parts = p.grad.lerp(buf, m).chunk(group["blocks"])
+                update = torch.cat([orthogonalize(g) for g in parts])
+                scale = max(1.0, parts[0].size(0) / parts[0].size(1)) ** 0.5
                 p.mul_(1 - group["lr"] * group["weight_decay"])
                 p.add_(update.to(p.dtype), alpha=-group["lr"] * scale)
         return loss
@@ -66,13 +67,16 @@ class Combined:
         self.param_groups = [g for o in self.optimizers for g in o.param_groups]
 
 
-def build_optimizer(model, name, lr=3e-3, muon_lr=0.02, weight_decay=0.1):
-    muon, decay, plain = [], [], []
+def build_optimizer(model, name, lr=3e-3, muon_lr=0.02, weight_decay=0.1, per_head=False):
+    muon, decay, plain = {}, [], []
     for pname, p in model.named_parameters():
         if p.ndim < 2:
             plain.append(p)
         elif name == "muon" and not pname.startswith(("embed", "pos", "head")):
-            muon.append(p)
+            blocks = 1
+            if per_head and pname.endswith(("attn.q.weight", "attn.k.weight", "attn.v.weight")):
+                blocks = p.size(0) // (model.config.dim // model.config.heads)
+            muon.setdefault(blocks, []).append(p)
         else:
             decay.append(p)
     adam = torch.optim.AdamW(
@@ -80,5 +84,6 @@ def build_optimizer(model, name, lr=3e-3, muon_lr=0.02, weight_decay=0.1):
         lr=lr, betas=(0.9, 0.95), fused=torch.cuda.is_available())
     optimizers = [adam]
     if muon:
-        optimizers.append(Muon(muon, lr=muon_lr, weight_decay=0.01))
+        groups = [{"params": params, "blocks": blocks} for blocks, params in sorted(muon.items())]
+        optimizers.append(Muon(groups, lr=muon_lr, weight_decay=0.01))
     return Combined(optimizers)
