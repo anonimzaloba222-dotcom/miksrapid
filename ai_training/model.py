@@ -14,6 +14,9 @@ class Config:
     kv_heads: int = 2
     max_len: int = 128
     arch: str = "modern"
+    experts: int = 8
+    top_k: int = 2
+    window: int = 32
 
 
 class RMSNorm(nn.Module):
@@ -35,9 +38,10 @@ def rotary(x, base=10000.0):
 
 
 class Attention(nn.Module):
-    def __init__(self, c):
+    def __init__(self, c, window=None):
         super().__init__()
-        self.modern = c.arch == "modern"
+        self.modern = c.arch != "gpt2"
+        self.window = window
         self.heads = c.heads
         self.kv_heads = c.kv_heads if self.modern else c.heads
         self.hd = c.dim // c.heads
@@ -47,6 +51,7 @@ class Attention(nn.Module):
         self.out = nn.Linear(c.dim, c.dim, bias=False)
         if self.modern:
             self.qn, self.kn = RMSNorm(self.hd), RMSNorm(self.hd)
+        self.sink = nn.Parameter(torch.zeros(c.heads)) if c.arch == "oss" else None
 
     def forward(self, x):
         b, t, d = x.shape
@@ -55,14 +60,28 @@ class Attention(nn.Module):
             q, k = rotary(self.qn(q)), rotary(self.kn(k))
             rep = self.heads // self.kv_heads
             k, v = k.repeat_interleave(rep, 1), v.repeat_interleave(rep, 1)
-        y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        if self.sink is None:
+            y = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+        else:
+            y = F.scaled_dot_product_attention(F.pad(q, (0, 0)), F.pad(k, (0, 0, 1, 0)), F.pad(v, (0, 0, 1, 0)),
+                                               attn_mask=self._mask(t, q))
         return self.out(y.transpose(1, 2).reshape(b, t, d))
+
+    def _mask(self, t, like):
+        i = torch.arange(t, device=like.device)
+        distance = i[:, None] - i[None, :]
+        allowed = distance >= 0
+        if self.window:
+            allowed &= distance < self.window
+        mask = torch.zeros(t, t, dtype=like.dtype, device=like.device).masked_fill(~allowed, float("-inf"))
+        sink = self.sink.to(like.dtype).view(-1, 1, 1).expand(-1, t, 1)
+        return torch.cat((sink, mask.expand(self.heads, t, t)), -1)
 
 
 class FeedForward(nn.Module):
     def __init__(self, c):
         super().__init__()
-        self.modern = c.arch == "modern"
+        self.modern = c.arch != "gpt2"
         if self.modern:
             hidden = 64 * ((int(c.dim * 8 / 3) + 63) // 64)
             self.gate = nn.Linear(c.dim, hidden, bias=False)
@@ -77,12 +96,44 @@ class FeedForward(nn.Module):
         return self.down(F.gelu(self.up(x)))
 
 
-class Block(nn.Module):
+class Expert(nn.Module):
+    def __init__(self, dim, hidden):
+        super().__init__()
+        self.gate = nn.Linear(dim, hidden, bias=False)
+        self.up = nn.Linear(dim, hidden, bias=False)
+        self.down = nn.Linear(hidden, dim, bias=False)
+
+    def forward(self, x):
+        return self.down(F.silu(self.gate(x)) * self.up(x))
+
+
+class MoE(nn.Module):
     def __init__(self, c):
         super().__init__()
-        norm = RMSNorm if c.arch == "modern" else nn.LayerNorm
+        self.top_k = c.top_k
+        self.router = nn.Linear(c.dim, c.experts, bias=False)
+        hidden = 64 * ((int(c.dim * 8 / 3 / c.top_k) + 63) // 64)
+        self.experts = nn.ModuleList(Expert(c.dim, hidden) for _ in range(c.experts))
+
+    def forward(self, x):
+        flat = x.reshape(-1, x.size(-1))
+        scores, chosen = self.router(flat).topk(self.top_k, -1)
+        weights = scores.float().softmax(-1).to(flat.dtype)
+        out = torch.zeros_like(flat)
+        for n, expert in enumerate(self.experts):
+            rows, slot = (chosen == n).nonzero(as_tuple=True)
+            out = out.index_add(0, rows, (expert(flat[rows]) * weights[rows, slot, None]).to(out.dtype))
+        return out.view_as(x)
+
+
+class Block(nn.Module):
+    def __init__(self, c, index=0):
+        super().__init__()
+        norm = nn.LayerNorm if c.arch == "gpt2" else RMSNorm
         self.n1, self.n2 = norm(c.dim), norm(c.dim)
-        self.attn, self.ff = Attention(c), FeedForward(c)
+        oss = c.arch == "oss"
+        self.attn = Attention(c, window=c.window if oss and index % 2 == 0 else None)
+        self.ff = MoE(c) if oss else FeedForward(c)
 
     def forward(self, x):
         x = x + self.attn(self.n1(x))
@@ -93,11 +144,12 @@ class Model(nn.Module):
     def __init__(self, c):
         super().__init__()
         assert c.dim % c.heads == 0 and c.heads % c.kv_heads == 0
+        assert 1 <= c.top_k <= c.experts
         self.config = c
         self.embed = nn.Embedding(c.vocab_size, c.dim)
-        self.pos = None if c.arch == "modern" else nn.Embedding(c.max_len, c.dim)
-        self.blocks = nn.ModuleList(Block(c) for _ in range(c.layers))
-        self.norm = (RMSNorm if c.arch == "modern" else nn.LayerNorm)(c.dim)
+        self.pos = None if c.arch != "gpt2" else nn.Embedding(c.max_len, c.dim)
+        self.blocks = nn.ModuleList(Block(c, i) for i in range(c.layers))
+        self.norm = (nn.LayerNorm if c.arch == "gpt2" else RMSNorm)(c.dim)
         self.head = nn.Linear(c.dim, c.vocab_size, bias=False)
         self.head.weight = self.embed.weight
         self.apply(self._init)

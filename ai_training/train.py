@@ -23,12 +23,15 @@ def get_args(argv=None):
     p.add_argument("--data", default="corpus")
     p.add_argument("--source")
     p.add_argument("--out", default="runs/default")
-    p.add_argument("--arch", choices=["modern", "gpt2"], default="modern")
+    p.add_argument("--arch", choices=["modern", "gpt2", "oss"], default="modern")
     p.add_argument("--optimizer", choices=["muon", "adamw"], default="muon")
     p.add_argument("--dim", type=int, default=128)
     p.add_argument("--layers", type=int, default=4)
     p.add_argument("--heads", type=int, default=4)
     p.add_argument("--kv-heads", type=int, default=2)
+    p.add_argument("--experts", type=int, default=8)
+    p.add_argument("--top-k", type=int, default=2)
+    p.add_argument("--window", type=int, default=32)
     p.add_argument("--max-len", type=int, default=128)
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--accum", type=int, default=1)
@@ -94,7 +97,8 @@ def main(argv=None):
     tokenizer = from_data(data)
     meta = json.loads((data / "meta.json").read_text()) if tokenizer.spec else {}
     config = Config(vocab_size=tokenizer.vocab_size, dim=args.dim, layers=args.layers, heads=args.heads,
-                    kv_heads=args.kv_heads, max_len=args.max_len, arch=args.arch)
+                    kv_heads=args.kv_heads, max_len=args.max_len, arch=args.arch,
+                    experts=args.experts, top_k=args.top_k, window=args.window)
     model = Model(config).to(device)
     optimizer = build_optimizer(model, args.optimizer, args.lr, args.muon_lr)
     start = 0

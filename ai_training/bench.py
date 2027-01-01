@@ -53,6 +53,7 @@ def main(argv=None):
     p.add_argument("--tasks", required=True)
     p.add_argument("--samples", type=int, default=1)
     p.add_argument("--save", help="write only the solutions that passed their tests to this JSONL file")
+    p.add_argument("--pairs", help="try every sample and write passed/failed pairs for DPO to this JSONL file")
     args = p.parse_args(argv)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -63,14 +64,24 @@ def main(argv=None):
     if not passes("pass"):
         raise SystemExit("sandbox does not work: check that docker is running and python:3.12-slim can be pulled")
     tokenizer = from_spec(state.get("tokenizer"))
-    solved = []
+    solved, pairs = [], []
     for task in tasks:
+        good, bad = None, None
         for i in range(args.samples):
             code = generate(model, task["prompt"], temperature=0.0 if i == 0 else 0.7,
                             tokenizer=tokenizer)
             if passes(task["prompt"] + code + "\n" + task["tests"]):
-                solved.append({"prompt": task["prompt"], "answer": code})
+                good = code if good is None else good
+            else:
+                bad = code if bad is None else bad
+            if good is not None and (not args.pairs or bad is not None):
                 break
+        if good is not None:
+            solved.append({"prompt": task["prompt"], "answer": good})
+            if bad is not None:
+                pairs.append({"prompt": task["prompt"], "chosen": good, "rejected": bad})
+    if args.pairs:
+        Path(args.pairs).write_text("".join(json.dumps(x) + "\n" for x in pairs))
     if args.save:
         Path(args.save).write_text("".join(json.dumps(s) + "\n" for s in solved))
     print(f"solved {len(solved)}/{len(tasks)}")

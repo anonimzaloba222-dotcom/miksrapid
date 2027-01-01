@@ -6,6 +6,7 @@ import torch
 
 import bench
 import bpe
+import cai
 import finetune
 import mix
 import tokenizer
@@ -92,3 +93,33 @@ def test_tiny_data_is_rejected(tmp_path):
     config.write_text(json.dumps({"code": {"path": str(tmp_path / "raw"), "weight": 1}}))
     with pytest.raises(SystemExit):
         mix.main([str(config), "--out", str(tmp_path / "corpus")])
+
+
+def test_oss_model_is_causal_windowed_and_trains_every_expert():
+    torch.manual_seed(0)
+    config = bench.Config(arch="oss", dim=32, layers=2, max_len=32, window=4, experts=4)
+    model = bench.Model(config).eval()
+    x = torch.randint(0, 256, (2, 16))
+    y = x.clone()
+    y[:, -1] = (y[:, -1] + 1) % 256
+    assert torch.allclose(model(x)[:, :-1], model(y)[:, :-1], atol=1e-5)
+    assert not torch.allclose(model(x)[:, -1], model(y)[:, -1])
+
+    attention = model.blocks[0].attn
+    mask = attention._mask(8, torch.zeros(1))
+    assert mask.shape == (4, 8, 9)
+    assert torch.isinf(mask[0, 7, 1:5]).all() and torch.isfinite(mask[0, 7, 5:]).all()
+
+    model(x).sum().backward()
+    assert all(p.grad is not None for p in model.parameters())
+
+
+def test_cai_writes_sft_and_dpo(tmp_path):
+    def teacher(text):
+        if text.startswith("REVISE"):
+            return "better"
+        return "too vague" if text.startswith("CRITIQUE") else "draft"
+
+    sft, dpo = cai.build(["hi"], ["Be specific."], teacher)
+    assert sft == [{"prompt": "hi", "answer": "better"}]
+    assert dpo == [{"prompt": "hi", "chosen": "better", "rejected": "draft"}]
