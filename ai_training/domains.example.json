@@ -1,0 +1,7 @@
+{
+  "code": {"path": "raw/code", "weight": 45},
+  "terminal": {"path": "raw/terminal", "weight": 20},
+  "web": {"path": "raw/web", "weight": 15},
+  "3d": {"path": "raw/3d", "weight": 10},
+  "chat": {"path": "raw/chat", "weight": 10}
+}
