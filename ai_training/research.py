@@ -12,6 +12,7 @@ HYPOTHESES = {
     "higher_muon_lr": ["--muon-lr", "0.04"],
     "higher_adam_lr": ["--lr", "0.006"],
     "short_context_first": ["--short-steps", "0.5"],
+    "lr_and_short_context": ["--lr", "0.006", "--short-steps", "0.5"],
     "bigger_batch": ["--batch-size", "64"],
     "smaller_batch": ["--batch-size", "16"],
 }
