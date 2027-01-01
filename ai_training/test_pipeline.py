@@ -9,6 +9,7 @@ import bpe
 import cai
 import finetune
 import mix
+import research
 import tokenizer
 import train
 
@@ -123,3 +124,17 @@ def test_cai_writes_sft_and_dpo(tmp_path):
     sft, dpo = cai.build(["hi"], ["Be specific."], teacher)
     assert sft == [{"prompt": "hi", "answer": "better"}]
     assert dpo == [{"prompt": "hi", "chosen": "better", "rejected": "draft"}]
+
+
+def test_time_budget_and_short_context(tmp_path):
+    (tmp_path / "text.txt").write_text("hello world\n" * 2000)
+    history = train.main(["--data", str(tmp_path / "corpus"), "--source", str(tmp_path / "text.txt"),
+                          "--out", str(tmp_path / "run"), "--dim", "32", "--layers", "1", "--max-len", "64",
+                          "--batch-size", "4", "--steps", "1000000", "--max-seconds", "0.5",
+                          "--short-steps", "0.5", "--eval-batches", "1"])
+    assert history[-1]["seconds"] >= 0.5 and history[-1]["step"] < 1000000
+
+
+def test_verdict_needs_every_seed_to_win():
+    assert research.verdict([2.0, 2.1], [1.8, 1.9])[1] == "keep"
+    assert research.verdict([2.0, 2.1], [1.8, 2.05])[1] == "not proven"

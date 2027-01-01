@@ -36,6 +36,9 @@ def get_args(argv=None):
     p.add_argument("--batch-size", type=int, default=32)
     p.add_argument("--accum", type=int, default=1)
     p.add_argument("--steps", type=int, default=600)
+    p.add_argument("--max-seconds", type=float, help="stop after this much training time")
+    p.add_argument("--short-steps", type=float, default=0.0,
+                   help="share of training that uses half the context length")
     p.add_argument("--lr", type=float, default=3e-3)
     p.add_argument("--muon-lr", type=float, default=0.02)
     p.add_argument("--eval-every", type=int, default=100)
@@ -116,15 +119,24 @@ def main(argv=None):
 
     batches = Batches(data / "train.bin", args.max_len, args.batch_size, seed=args.seed * 1000 + rank + start, dtype=tokenizer.dtype)
     batches = Prefetcher(batches, device)
-    history, train_time = [], 0.0
+    history, train_time, tokens = [], 0.0, 0
     if args.resume and (out / "history.json").exists():
         history = [h for h in json.loads((out / "history.json").read_text()) if h["step"] <= start]
     for step in range(start, args.steps):
         t0 = time.perf_counter()
-        optimizer.set_lr(schedule(step, args.steps))
+        progress = step / args.steps
+        if args.max_seconds:
+            elapsed = torch.tensor(train_time, device=device)
+            if ddp:
+                dist.all_reduce(elapsed, op=dist.ReduceOp.MAX)
+            progress = max(progress, min(1.0, elapsed.item() / args.max_seconds))
+        optimizer.set_lr(schedule(int(progress * args.steps), args.steps))
+        length = args.max_len // 2 if progress < args.short_steps else args.max_len
         optimizer.zero_grad()
         for micro in range(args.accum):
             x, y = batches()
+            x, y = x[:, :length], y[:, :length]
+            tokens += x.numel()
             sync = net.no_sync() if ddp and micro < args.accum - 1 else contextlib.nullcontext()
             with sync:
                 with amp():
@@ -138,10 +150,16 @@ def main(argv=None):
         train_time += time.perf_counter() - t0
 
         done = step + 1
-        if rank == 0 and (done % args.eval_every == 0 or done == args.steps):
+        finished = done == args.steps
+        if args.max_seconds:
+            elapsed = torch.tensor(train_time, device=device)
+            if ddp:
+                dist.all_reduce(elapsed, op=dist.ReduceOp.MAX)
+            finished = finished or elapsed.item() >= args.max_seconds
+        if rank == 0 and (done % args.eval_every == 0 or finished):
             val = evaluate(model, data / "val.bin", args, device, amp)
             world = dist.get_world_size() if ddp else 1
-            speed = (done - start) * args.accum * args.batch_size * args.max_len * world / train_time
+            speed = tokens * world / train_time
             memory = f"  peak_mem {torch.cuda.max_memory_allocated() / 2**30:.1f}GB" if cuda else ""
             bits = val / math.log(2) / meta.get("val_bytes_per_token", 1.0)
             history.append({"step": done, "val_loss": val, "bits_per_byte": bits,
@@ -152,6 +170,8 @@ def main(argv=None):
                         "tokenizer": tokenizer.spec}, out / "ckpt.tmp")
             os.replace(out / "ckpt.tmp", ckpt)
             (out / "history.json").write_text(json.dumps(history))
+        if finished:
+            break
     if ddp:
         dist.destroy_process_group()
     return history
