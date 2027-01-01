@@ -26,8 +26,11 @@ def build_corpus(out_dir, source=None, limit=4_000_000):
 
 
 class Batches:
-    def __init__(self, path, max_len, batch_size, seed=0):
-        self.data = np.memmap(path, dtype=np.uint8, mode="r")
+    def __init__(self, path, max_len, batch_size, seed=0, dtype=np.uint8):
+        size = Path(path).stat().st_size // np.dtype(dtype).itemsize
+        if size < max_len + 2:
+            raise ValueError(f"{path} has {size} tokens, need at least {max_len + 2}: add data or lower --max-len")
+        self.data = np.memmap(path, dtype=dtype, mode="r")
         self.max_len, self.batch_size = max_len, batch_size
         self.rng = np.random.default_rng(seed)
 

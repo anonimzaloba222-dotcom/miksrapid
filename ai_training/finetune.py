@@ -9,13 +9,12 @@ import torch.nn.functional as F
 
 from model import Config, Model
 from optim import build_optimizer
+from tokenizer import Bytes, from_spec
 
-SEP, END = b"\x01", b"\x00"
 
-
-def encode(prompt, answer, max_len):
-    head = list(prompt.encode() + SEP)
-    tail = list(answer.encode() + END)
+def encode(prompt, answer, max_len, tokenizer=Bytes()):
+    head = tokenizer.encode(prompt) + [tokenizer.sep]
+    tail = tokenizer.encode(answer) + [tokenizer.end]
     if len(head) + len(tail) > max_len + 1:
         raise ValueError(f"example is longer than max_len={max_len}: {prompt[:40]!r}")
     return head + tail, len(head)
@@ -37,15 +36,15 @@ def answer_logprob(model, rows, device):
     return (logp * mask).sum(1)
 
 
-def sft_loss(model, examples, max_len, device):
-    rows = [encode(e["prompt"], e["answer"], max_len) for e in examples]
+def sft_loss(model, examples, max_len, device, tokenizer):
+    rows = [encode(e["prompt"], e["answer"], max_len, tokenizer) for e in examples]
     x, y, mask = collate(rows, device)
     return F.cross_entropy(model(x)[mask].float(), y[mask])
 
 
-def dpo_loss(model, reference, examples, max_len, device, beta=0.1):
-    good = [encode(e["prompt"], e["chosen"], max_len) for e in examples]
-    bad = [encode(e["prompt"], e["rejected"], max_len) for e in examples]
+def dpo_loss(model, reference, examples, max_len, device, tokenizer, beta=0.1):
+    good = [encode(e["prompt"], e["chosen"], max_len, tokenizer) for e in examples]
+    bad = [encode(e["prompt"], e["rejected"], max_len, tokenizer) for e in examples]
     policy = answer_logprob(model, good, device) - answer_logprob(model, bad, device)
     with torch.no_grad():
         base = answer_logprob(reference, good, device) - answer_logprob(reference, bad, device)
@@ -73,20 +72,22 @@ def main(argv=None):
     optimizer = build_optimizer(model, "adamw", lr)
     examples = [json.loads(line) for line in Path(args.data).read_text().splitlines() if line.strip()]
     rng = random.Random(0)
+    tokenizer = from_spec(state.get("tokenizer"))
 
     for step in range(args.steps):
         batch = [rng.choice(examples) for _ in range(args.batch_size)]
         if args.mode == "sft":
-            loss = sft_loss(model, batch, config.max_len, device)
+            loss = sft_loss(model, batch, config.max_len, device, tokenizer)
         else:
-            loss = dpo_loss(model, reference, batch, config.max_len, device)
+            loss = dpo_loss(model, reference, batch, config.max_len, device, tokenizer)
         optimizer.zero_grad()
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
         if (step + 1) % 20 == 0:
             print(f"step {step + 1}  loss {loss.item():.4f}", flush=True)
-    torch.save({"model": model.state_dict(), "config": state["config"]}, args.out)
+    torch.save({"model": model.state_dict(), "config": state["config"],
+                "tokenizer": state.get("tokenizer")}, args.out)
 
 
 if __name__ == "__main__":

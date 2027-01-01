@@ -1,4 +1,5 @@
 import argparse
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,13 +9,21 @@ SUFFIXES = {".py", ".js", ".ts", ".tsx", ".jsx", ".html", ".css", ".c", ".h", ".
             ".java", ".sh", ".md", ".txt", ".json", ".jsonl", ".scad", ".obj", ".gltf"}
 
 
-def read_domain(folder, budget, rng):
+def read_domain(folder, budget, rng, seen):
     files = sorted(p for p in Path(folder).rglob("*") if p.is_file() and p.suffix in SUFFIXES)
     if not files:
         raise SystemExit(f"no training files in {folder}")
-    docs = [d for d in (p.read_bytes() for p in files) if d]
+    docs = []
+    for path in files:
+        doc = path.read_bytes()
+        digest = hashlib.sha256(doc).digest()
+        if doc and digest not in seen:
+            seen.add(digest)
+            docs.append(doc)
+    if len(docs) < 2:
+        raise SystemExit(f"{folder}: need at least 2 different non-empty files, one of them is held out for validation")
     order = rng.permutation(len(docs))
-    val_count = max(1, len(docs) // 20) if len(docs) > 1 else 0
+    val_count = max(1, len(docs) // 20)
     val = [docs[i] for i in order[:val_count]]
     train = [docs[i] for i in order[val_count:]]
     out, size, i = [], 0, 0
@@ -36,10 +45,10 @@ def main(argv=None):
     domains = json.loads(Path(args.config).read_text())
     total = sum(d["weight"] for d in domains.values())
     rng = np.random.default_rng(0)
-    train, val = [], []
+    train, val, seen = [], [], set()
     for name, d in domains.items():
         budget = int(args.size * d["weight"] / total)
-        docs, held_out, unique = read_domain(d["path"], budget, rng)
+        docs, held_out, unique = read_domain(d["path"], budget, rng, seen)
         train += docs
         val += held_out
         print(f"{name:10s} share {d['weight'] / total:.0%}  unique {unique}  repeats x{budget / max(unique, 1):.1f}")

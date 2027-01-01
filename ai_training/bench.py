@@ -6,8 +6,8 @@ from pathlib import Path
 
 import torch
 
-from finetune import END, SEP
 from model import Config, Model
+from tokenizer import Bytes, from_spec
 
 SANDBOX = ["docker", "run", "--rm", "-i", "--network", "none", "--memory", "512m", "--cpus", "1",
            "--pids-limit", "64", "--read-only", "--cap-drop", "ALL", "--user", "65534:65534",
@@ -15,9 +15,11 @@ SANDBOX = ["docker", "run", "--rm", "-i", "--network", "none", "--memory", "512m
 
 
 @torch.no_grad()
-def generate(model, prompt, max_new=200, temperature=0.0):
+def generate(model, prompt, max_new=200, temperature=0.0, tokenizer=Bytes()):
     device = next(model.parameters()).device
-    ids = list(prompt.encode() + SEP)
+    ids = tokenizer.encode(prompt) + [tokenizer.sep]
+    if len(ids) > model.config.max_len:
+        raise ValueError(f"prompt has {len(ids)} tokens, the model reads at most {model.config.max_len}")
     out = []
     for _ in range(max_new):
         x = torch.tensor([ids[-model.config.max_len:]], device=device)
@@ -26,11 +28,11 @@ def generate(model, prompt, max_new=200, temperature=0.0):
             token = torch.multinomial(torch.softmax(logits / temperature, -1), 1).item()
         else:
             token = logits.argmax().item()
-        if token == END[0]:
+        if token == tokenizer.end:
             break
         ids.append(token)
         out.append(token)
-    return bytes(out).decode(errors="replace")
+    return tokenizer.decode(out)
 
 
 def passes(program, command=SANDBOX, timeout=30):
@@ -50,6 +52,7 @@ def main(argv=None):
     p.add_argument("--ckpt", required=True)
     p.add_argument("--tasks", required=True)
     p.add_argument("--samples", type=int, default=1)
+    p.add_argument("--save", help="write only the solutions that passed their tests to this JSONL file")
     args = p.parse_args(argv)
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -59,14 +62,18 @@ def main(argv=None):
     tasks = [json.loads(line) for line in Path(args.tasks).read_text().splitlines() if line.strip()]
     if not passes("pass"):
         raise SystemExit("sandbox does not work: check that docker is running and python:3.12-slim can be pulled")
-    solved = 0
+    tokenizer = from_spec(state.get("tokenizer"))
+    solved = []
     for task in tasks:
         for i in range(args.samples):
-            code = generate(model, task["prompt"], temperature=0.0 if i == 0 else 0.7)
+            code = generate(model, task["prompt"], temperature=0.0 if i == 0 else 0.7,
+                            tokenizer=tokenizer)
             if passes(task["prompt"] + code + "\n" + task["tests"]):
-                solved += 1
+                solved.append({"prompt": task["prompt"], "answer": code})
                 break
-    print(f"solved {solved}/{len(tasks)}")
+    if args.save:
+        Path(args.save).write_text("".join(json.dumps(s) + "\n" for s in solved))
+    print(f"solved {len(solved)}/{len(tasks)}")
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 from data import Batches, Prefetcher, build_corpus
 from model import Config, Model
 from optim import build_optimizer
+from tokenizer import from_data
 
 
 def get_args(argv=None):
@@ -52,7 +53,7 @@ def schedule(step, total):
 
 @torch.no_grad()
 def evaluate(model, path, args, device, amp):
-    batches = Batches(path, args.max_len, args.batch_size, seed=1234)
+    batches = Batches(path, args.max_len, args.batch_size, seed=1234, dtype=from_data(Path(path).parent).dtype)
     model.eval()
     total = 0.0
     for _ in range(args.eval_batches):
@@ -90,7 +91,9 @@ def main(argv=None):
         dist.barrier()
 
     torch.manual_seed(args.seed)
-    config = Config(dim=args.dim, layers=args.layers, heads=args.heads,
+    tokenizer = from_data(data)
+    meta = json.loads((data / "meta.json").read_text()) if tokenizer.spec else {}
+    config = Config(vocab_size=tokenizer.vocab_size, dim=args.dim, layers=args.layers, heads=args.heads,
                     kv_heads=args.kv_heads, max_len=args.max_len, arch=args.arch)
     model = Model(config).to(device)
     optimizer = build_optimizer(model, args.optimizer, args.lr, args.muon_lr)
@@ -98,6 +101,8 @@ def main(argv=None):
     ckpt = out / "ckpt.pt"
     if args.resume and ckpt.exists():
         state = torch.load(ckpt, map_location=device, weights_only=True)
+        if state.get("tokenizer") != tokenizer.spec:
+            raise SystemExit("checkpoint was trained with a different tokenizer")
         model.load_state_dict(state["model"])
         optimizer.load_state_dict(state["optimizer"])
         start = state["step"]
@@ -105,9 +110,11 @@ def main(argv=None):
     if args.compile:
         net = torch.compile(net)
 
-    batches = Batches(data / "train.bin", args.max_len, args.batch_size, seed=args.seed * 1000 + rank + start)
+    batches = Batches(data / "train.bin", args.max_len, args.batch_size, seed=args.seed * 1000 + rank + start, dtype=tokenizer.dtype)
     batches = Prefetcher(batches, device)
     history, train_time = [], 0.0
+    if args.resume and (out / "history.json").exists():
+        history = [h for h in json.loads((out / "history.json").read_text()) if h["step"] <= start]
     for step in range(start, args.steps):
         t0 = time.perf_counter()
         optimizer.set_lr(schedule(step, args.steps))
@@ -132,10 +139,13 @@ def main(argv=None):
             world = dist.get_world_size() if ddp else 1
             speed = (done - start) * args.accum * args.batch_size * args.max_len * world / train_time
             memory = f"  peak_mem {torch.cuda.max_memory_allocated() / 2**30:.1f}GB" if cuda else ""
-            history.append({"step": done, "val_loss": val, "seconds": train_time, "tokens_per_second": speed})
-            print(f"step {done:5d}  val_loss {val:.4f}  train_time {train_time:.1f}s  tok/s {speed:.0f}{memory}", flush=True)
+            bits = val / math.log(2) / meta.get("val_bytes_per_token", 1.0)
+            history.append({"step": done, "val_loss": val, "bits_per_byte": bits,
+                            "seconds": train_time, "tokens_per_second": speed})
+            print(f"step {done:5d}  val_loss {val:.4f}  bits/byte {bits:.3f}  train_time {train_time:.1f}s  tok/s {speed:.0f}{memory}", flush=True)
             torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
-                        "step": done, "config": asdict(config)}, out / "ckpt.tmp")
+                        "step": done, "config": asdict(config),
+                        "tokenizer": tokenizer.spec}, out / "ckpt.tmp")
             os.replace(out / "ckpt.tmp", ckpt)
             (out / "history.json").write_text(json.dumps(history))
     if ddp:
