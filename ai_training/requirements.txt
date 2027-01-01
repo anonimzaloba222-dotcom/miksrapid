@@ -1,0 +1,4 @@
+torch>=2.5
+numpy
+tokenizers>=0.21,<1
+pytest

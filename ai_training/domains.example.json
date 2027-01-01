@@ -1,0 +1,8 @@
+{
+  "code": {"path": "raw/code", "weight": 40},
+  "web": {"path": "raw/web", "weight": 20},
+  "grammar": {"path": "raw/books", "weight": 10},
+  "terminal": {"path": "raw/terminal", "weight": 12},
+  "3d": {"path": "raw/3d", "weight": 8},
+  "chat": {"path": "raw/chat", "weight": 10}
+}
