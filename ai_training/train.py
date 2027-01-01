@@ -12,7 +12,7 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 
-from data import Batches, build_corpus
+from data import Batches, Prefetcher, build_corpus
 from model import Config, Model
 from optim import build_optimizer
 
@@ -106,13 +106,14 @@ def main(argv=None):
         net = torch.compile(net)
 
     batches = Batches(data / "train.bin", args.max_len, args.batch_size, seed=args.seed * 1000 + rank + start)
+    batches = Prefetcher(batches, device)
     history, train_time = [], 0.0
     for step in range(start, args.steps):
         t0 = time.perf_counter()
         optimizer.set_lr(schedule(step, args.steps))
         optimizer.zero_grad()
         for micro in range(args.accum):
-            x, y = batches(device)
+            x, y = batches()
             sync = net.no_sync() if ddp and micro < args.accum - 1 else contextlib.nullcontext()
             with sync:
                 with amp():
@@ -128,8 +129,11 @@ def main(argv=None):
         done = step + 1
         if rank == 0 and (done % args.eval_every == 0 or done == args.steps):
             val = evaluate(model, data / "val.bin", args, device, amp)
-            history.append({"step": done, "val_loss": val, "seconds": train_time})
-            print(f"step {done:5d}  val_loss {val:.4f}  train_time {train_time:.1f}s", flush=True)
+            world = dist.get_world_size() if ddp else 1
+            speed = (done - start) * args.accum * args.batch_size * args.max_len * world / train_time
+            memory = f"  peak_mem {torch.cuda.max_memory_allocated() / 2**30:.1f}GB" if cuda else ""
+            history.append({"step": done, "val_loss": val, "seconds": train_time, "tokens_per_second": speed})
+            print(f"step {done:5d}  val_loss {val:.4f}  train_time {train_time:.1f}s  tok/s {speed:.0f}{memory}", flush=True)
             torch.save({"model": model.state_dict(), "optimizer": optimizer.state_dict(),
                         "step": done, "config": asdict(config)}, out / "ckpt.tmp")
             os.replace(out / "ckpt.tmp", ckpt)

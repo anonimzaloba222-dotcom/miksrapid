@@ -1,4 +1,6 @@
+import queue
 import sysconfig
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -29,8 +31,33 @@ class Batches:
         self.max_len, self.batch_size = max_len, batch_size
         self.rng = np.random.default_rng(seed)
 
-    def __call__(self, device):
+    def sample(self):
         starts = self.rng.integers(0, len(self.data) - self.max_len - 1, self.batch_size)
         x = np.stack([self.data[s:s + self.max_len + 1] for s in starts]).astype(np.int64)
-        x = torch.from_numpy(x).to(device, non_blocking=True)
+        return torch.from_numpy(x)
+
+    def __call__(self, device):
+        x = self.sample().to(device)
+        return x[:, :-1], x[:, 1:]
+
+
+class Prefetcher:
+    def __init__(self, batches, device, depth=4):
+        self.batches, self.device = batches, device
+        self.queue = queue.Queue(depth)
+        threading.Thread(target=self._fill, daemon=True).start()
+
+    def _fill(self):
+        try:
+            while True:
+                x = self.batches.sample()
+                self.queue.put(x.pin_memory() if self.device.type == "cuda" else x)
+        except Exception as error:
+            self.queue.put(error)
+
+    def __call__(self):
+        x = self.queue.get()
+        if isinstance(x, Exception):
+            raise x
+        x = x.to(self.device, non_blocking=True)
         return x[:, :-1], x[:, 1:]

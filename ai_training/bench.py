@@ -1,5 +1,6 @@
 import argparse
 import json
+import secrets
 import subprocess
 from pathlib import Path
 
@@ -33,13 +34,15 @@ def generate(model, prompt, max_new=200, temperature=0.0):
 
 
 def passes(program, command=SANDBOX, timeout=30):
+    marker = secrets.token_hex(16)
+    program += f"\nprint({marker!r})\n"
     try:
         result = subprocess.run(command, input=program.encode(), capture_output=True, timeout=timeout)
     except subprocess.TimeoutExpired:
         return False
     if result.returncode == 125:
         raise RuntimeError(result.stderr.decode(errors="replace"))
-    return result.returncode == 0
+    return result.returncode == 0 and result.stdout.decode(errors="replace").rstrip().endswith(marker)
 
 
 def main(argv=None):
@@ -54,13 +57,13 @@ def main(argv=None):
     model = Model(Config(**state["config"])).to(device).eval()
     model.load_state_dict(state["model"])
     tasks = [json.loads(line) for line in Path(args.tasks).read_text().splitlines() if line.strip()]
+    if not passes("pass"):
+        raise SystemExit("sandbox does not work: check that docker is running and python:3.12-slim can be pulled")
     solved = 0
     for task in tasks:
         for i in range(args.samples):
             code = generate(model, task["prompt"], temperature=0.0 if i == 0 else 0.7)
-            done = '\nraise SystemExit(0)\n'
-            guard = "\nimport sys\n"
-            if passes(task["prompt"] + code + guard + task["tests"] + done):
+            if passes(task["prompt"] + code + "\n" + task["tests"]):
                 solved += 1
                 break
     print(f"solved {solved}/{len(tasks)}")
