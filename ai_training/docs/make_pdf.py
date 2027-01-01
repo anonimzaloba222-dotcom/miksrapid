@@ -76,17 +76,17 @@ table {{ width:100%; border-collapse:collapse; font-size:9.5pt }} th,td {{ borde
 .note {{ background:#fff5d6; border-radius:2mm; padding:2.5mm 3mm; margin-top:4mm }}
 .small {{ font-size:8.5pt; color:#555 }}
 </style><body>
-<section><h1>Как работают наша архитектура и OpenAI</h1>
+<section><h1>XroMax LAB 1.6 и OpenAI: как это работает</h1>
 <p>Сравнение с <b>gpt-oss-120b</b> (август 2025), открытой моделью OpenAI. Внутреннее устройство GPT-5 в найденных материалах не раскрыто.</p>
 <h2>Путь обучения</h2>
-<div class="cols">{flow("Наш проект", OURS, ours)}{flow("OpenAI (gpt-oss)", THEIRS, theirs)}</div>
+<div class="cols">{flow("XroMax LAB 1.6", OURS, ours)}{flow("OpenAI (gpt-oss)", THEIRS, theirs)}</div>
 <div class="note">У OpenAI это обученная большая модель. У нас это работающий код, проверенный на крошечных моделях на процессоре.</div></section>
 <section><h2>Что внутри модели</h2>
 <p>Модель читает текст по кусочкам (токенам) и предсказывает следующий. Внимание выбирает, на какие прошлые токены смотреть; вторая часть слоя преобразует то, что собрано.</p>
-<div class="cols">{flow("Наш основной вариант", OURS, block_ours)}{flow("gpt-oss-120b", THEIRS, block_theirs)}</div>
+<div class="cols">{flow("XroMax LAB 1.6", OURS, block_ours)}{flow("gpt-oss-120b", THEIRS, block_theirs)}</div>
 <p>В коде есть и вариант <b>--arch oss</b> с экспертами, чередованием внимания и «стоком внимания». На нашем крошечном размере он проиграл основному, поэтому по умолчанию выключен.</p>
 <h3>Сравнение</h3>
-{table(["", "Наш проект", "OpenAI gpt-oss-120b"], [
+{table(["", "XroMax LAB 1.6", "OpenAI gpt-oss-120b"], [
     ["Параметры", "0,8–3 млн в замерах", "116,8 млрд, на токен работают 5,1 млрд"],
     ["Слои", "4 в замерах", "36"],
     ["Токенизатор", "BPE, 4096", "201 088"],
