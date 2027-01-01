@@ -37,9 +37,9 @@ def get_args(argv=None):
     p.add_argument("--accum", type=int, default=1)
     p.add_argument("--steps", type=int, default=600)
     p.add_argument("--max-seconds", type=float, help="stop after this much training time")
-    p.add_argument("--short-steps", type=float, default=0.0,
+    p.add_argument("--short-steps", type=float, default=0.5,
                    help="share of training that uses half the context length")
-    p.add_argument("--lr", type=float, default=3e-3)
+    p.add_argument("--lr", type=float, default=6e-3)
     p.add_argument("--muon-lr", type=float, default=0.02)
     p.add_argument("--eval-every", type=int, default=100)
     p.add_argument("--eval-batches", type=int, default=20)

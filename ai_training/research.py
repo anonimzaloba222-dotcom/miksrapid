@@ -7,6 +7,7 @@ import numpy as np
 
 import train
 
+OLD = ["--lr", "0.003", "--short-steps", "0"]
 HYPOTHESES = {
     "baseline": [],
     "higher_muon_lr": ["--muon-lr", "0.04"],
@@ -43,7 +44,7 @@ def main(argv=None):
         for name in names:
             history = train.main(["--data", args.data, "--out", f"{args.out}/{name}-{seed}", "--seed", str(seed),
                                   "--max-seconds", str(args.seconds), "--steps", "1000000",
-                                  "--eval-every", "25"] + HYPOTHESES[name])
+                                  "--eval-every", "25"] + OLD + HYPOTHESES[name])
             results[name].append(score(history, args.seconds))
     for name in names:
         gain, decision = verdict(results["baseline"], results[name])
