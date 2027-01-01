@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Застава — башенная оборона</title>
+<style>
+  :root { --bg:#141a16; --panel:#1f2922; --line:#36453a; --text:#eaf0e6; --muted:#9fae9f; --gold:#f2c14e; --life:#ef6f6c; --accent:#7ccf7a; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.4 system-ui,sans-serif; }
+  main { max-width:1260px; margin:0 auto; padding:12px; }
+  header { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-bottom:10px; }
+  h1 { font-size:20px; margin:0 auto 0 0; }
+  .stat { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-variant-numeric:tabular-nums; }
+  .stat b { font-size:17px; margin-left:4px; }
+  #lives { color:var(--life); } #gold { color:var(--gold); }
+  .progress { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:8px 12px; margin-bottom:10px; }
+  .progress-row { display:flex; justify-content:space-between; gap:8px; margin-bottom:5px; }
+  .bar { height:8px; background:#0d120f; border-radius:4px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); }
+  .layout { display:flex; gap:10px; align-items:flex-start; }
+  .board { position:relative; flex:1; min-width:0; }
+  canvas { display:block; width:100%; height:auto; border-radius:8px; border:1px solid var(--line); touch-action:manipulation; cursor:pointer; }
+  aside { width:260px; display:flex; flex-direction:column; gap:10px; }
+  .box { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px; }
+  .box h2 { font-size:13px; margin:0 0 8px; color:var(--muted); }
+  button { font:inherit; color:var(--text); background:#2b382e; border:1px solid var(--line); border-radius:6px; padding:7px 10px; cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:default; }
+  .primary { background:var(--accent); color:#10220f; font-weight:700; border-color:var(--accent); }
+  .shop { display:grid; gap:6px; }
+  .tower-btn { display:grid; grid-template-columns:16px 1fr auto; gap:8px; align-items:center; text-align:left; }
+  .tower-btn.active { border-color:var(--gold); box-shadow:0 0 0 1px var(--gold); }
+  .tower-btn small { display:block; color:var(--muted); font-size:11px; }
+  .swatch { width:16px; height:16px; border-radius:50%; }
+  .price { color:var(--gold); font-weight:700; }
+  .actions { display:grid; gap:6px; }
+  .controls { display:grid; grid-template-columns:1fr 1fr; gap:6px; }
+  .controls .primary { grid-column:1/-1; }
+  .hint { color:var(--muted); font-size:12px; margin:0; }
+  #overlay { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(8,12,9,.82); border-radius:8px; text-align:center; padding:16px; }
+  #overlay[hidden] { display:none; }
+  #overlay h2 { font-size:clamp(24px,5vw,40px); margin:0 0 8px; }
+  #overlay p { margin:0 0 16px; }
+  #overlay button { font-size:16px; padding:10px 22px; }
+  @media (max-width:820px) { .layout { flex-direction:column; } aside { width:100%; } .board { width:100%; flex:none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Застава</h1>
+    <div class="stat">❤ Жизни <b id="lives"></b></div>
+    <div class="stat">● Золото <b id="gold"></b></div>
+    <div class="stat">Волна <b id="wave"></b></div>
+  </header>
+
+  <div class="progress">
+    <div class="progress-row"><span id="waveInfo"></span><span id="waveCount"></span></div>
+    <div class="bar"><i id="waveBar"></i></div>
+  </div>
+
+  <div class="layout">
+    <div class="board">
+      <canvas id="game" width="960" height="576" aria-label="Игровое поле"></canvas>
+      <div id="overlay" hidden>
+        <div>
+          <h2 id="overTitle"></h2>
+          <p id="overText"></p>
+          <button class="primary" id="restart">Играть снова</button>
+        </div>
+      </div>
+    </div>
+
+    <aside>
+      <div class="box controls">
+        <button class="primary" id="start"></button>
+        <button id="pause">Пауза (P)</button>
+        <button id="speed">Скорость ×1</button>
+      </div>
+      <div class="box">
+        <h2>Башни</h2>
+        <div class="shop" id="shop"></div>
+      </div>
+      <div class="box" id="info"></div>
+    </aside>
+  </div>
+</main>
+
+<script>
+'use strict';
+const TILE = 48, COLS = 20, ROWS = 12, W = COLS * TILE, H = ROWS * TILE;
+const START_LIVES = 20, START_GOLD = 220, MAX_LEVEL = 3;
+
+// Тропа задаётся поворотными точками (в клетках).
+const WAYPOINTS = [[-1,2],[4,2],[4,8],[8,8],[8,3],[13,3],[13,9],[17,9],[17,5],[20,5]];
+const path = WAYPOINTS.map(([c, r]) => ({ x: (c + .5) * TILE, y: (r + .5) * TILE }));
+const pathCells = new Set();
+for (let i = 1; i < WAYPOINTS.length; i++) {
+  let [c, r] = WAYPOINTS[i - 1];
+  const [tc, tr] = WAYPOINTS[i];
+  pathCells.add(`${c},${r}`);
+  while (c !== tc || r !== tr) {
+    c += Math.sign(tc - c); r += Math.sign(tr - r);
+    pathCells.add(`${c},${r}`);
+  }
+}
+
+const TOWERS = {
+  archer: { name: 'Лучник', cost: 70,  range: 130, damage: 14,  rate: 1.5, color: '#d9a066', desc: 'дёшево и быстро' },
+  frost:  { name: 'Мороз',  cost: 100, range: 110, damage: 7,   rate: 1.1, color: '#7fd3f7', desc: 'замедляет врагов', slow: .5, slowTime: 1.6 },
+  cannon: { name: 'Пушка',  cost: 130, range: 115, damage: 34,  rate: .7,  color: '#8d99a6', desc: 'урон по площади', splash: 60 },
+  sniper: { name: 'Снайпер', cost: 200, range: 270, damage: 120, rate: .4, color: '#c58be0', desc: 'дальний, пробивает броню', pierce: true },
+};
+
+const ENEMIES = {
+  grunt: { name: 'пехота',  hp: 1,    speed: 62,  reward: 8,  leak: 1,  color: '#c9d65b', size: 12 },
+  runner:{ name: 'бегуны',  hp: .6,   speed: 112, reward: 7,  leak: 1,  color: '#ffa24c', size: 10 },
+  tank:  { name: 'броня',   hp: 2.6,  speed: 44,  reward: 16, leak: 2,  color: '#7d8bb0', size: 15, armor: 5 },
+  boss:  { name: 'великан', hp: 13,   speed: 36,  reward: 120, leak: 10, color: '#e0565b', size: 21, armor: 4 },
+};
+
+// Каждая волна: группы [тип, количество, интервал в секундах].
+const WAVES = [
+  [['grunt',8,1]],
+  [['grunt',12,.8]],
+  [['grunt',8,.8],['runner',8,.55]],
+  [['tank',5,1.4],['grunt',10,.7]],
+  [['runner',22,.4]],
+  [['grunt',10,.7],['boss',1,1]],
+  [['tank',10,1],['runner',12,.45]],
+  [['grunt',30,.38]],
+  [['tank',14,.85],['runner',14,.4]],
+  [['boss',2,4],['grunt',18,.5]],
+  [['runner',30,.28],['tank',14,.7]],
+  [['tank',12,.7],['boss',3,3.5],['runner',20,.3]],
+];
+const baseHp = wave => 42 * Math.pow(1.17, wave);
+
+const $ = id => document.getElementById(id);
+const canvas = $('game'), ctx = canvas.getContext('2d');
+let state, hover = null, uiKey = '';
+
+function newGame() {
+  state = {
+    lives: START_LIVES, gold: START_GOLD,
+    wave: 0,            // сколько волн уже запущено
+    active: false, queue: [], spawnTimer: 0, total: 0, resolved: 0,
+    enemies: [], towers: [], shots: [], effects: [],
+    build: 'archer', selected: null,
+    paused: false, speed: 1, over: null, kills: 0,
+  };
+  uiKey = '';
+  $('overlay').hidden = true;
+  updateUI();
+}
+
+/* ---------- Правила ---------- */
+const damageOf = t => TOWERS[t.type].damage * (1 + .6 * t.dmgLvl);
+const rateOf = t => TOWERS[t.type].rate * (1 + .3 * t.rateLvl);
+const upgradeCost = (t, key) => Math.round(TOWERS[t.type].cost * .7 * (t[key] + 1) / 5) * 5;
+const sellValue = t => Math.round(t.spent * .7);
+const towerAt = (c, r) => state.towers.find(t => t.c === c && t.r === r);
+const canBuild = (c, r) => c >= 0 && r >= 0 && c < COLS && r < ROWS && !pathCells.has(`${c},${r}`) && !towerAt(c, r);
+
+function build(c, r, type) {
+  const def = TOWERS[type];
+  if (state.over || !canBuild(c, r) || state.gold < def.cost) return false;
+  state.gold -= def.cost;
+  state.towers.push({ type, c, r, x: (c + .5) * TILE, y: (r + .5) * TILE, dmgLvl: 0, rateLvl: 0, cooldown: 0, angle: -Math.PI / 2, spent: def.cost });
+  return true;
+}
+
+function upgrade(t, key) {
+  const cost = upgradeCost(t, key);
+  if (state.over || t[key] >= MAX_LEVEL || state.gold < cost) return false;
+  state.gold -= cost; t.spent += cost; t[key]++;
+  return true;
+}
+
+function sell(t) {
+  if (state.over) return;
+  state.gold += sellValue(t);
+  state.towers.splice(state.towers.indexOf(t), 1);
+  state.selected = null;
+}
+
+function startWave() {
+  if (state.active || state.over || state.wave >= WAVES.length) return;
+  const index = state.wave++;
+  state.queue = [];
+  for (const [type, count, gap] of WAVES[index])
+    for (let i = 0; i < count; i++) state.queue.push({ type, gap });
+  state.total = state.queue.length;
+  state.resolved = 0;
+  state.spawnTimer = 0;
+  state.active = true;
+}
+
+function spawn(type) {
+  const def = ENEMIES[type];
+  const hp = Math.round(baseHp(state.wave - 1) * def.hp);
+  state.enemies.push({ type, hp, maxHp: hp, x: path[0].x, y: path[0].y, next: 1, travelled: 0, slowLeft: 0, slow: 0, dead: false });
+}
+
+function hurt(e, amount, pierce) {
+  if (e.dead) return;
+  const armor = pierce ? 0 : (ENEMIES[e.type].armor || 0);
+  e.hp -= Math.max(1, amount - armor);
+  if (e.hp > 0) return;
+  e.dead = true;
+  const reward = ENEMIES[e.type].reward;
+  state.gold += reward; state.kills++; state.resolved++;
+  state.effects.push({ x: e.x, y: e.y, text: `+${reward}`, life: .8, max: .8 });
+}
+
+function impact(shot) {
+  const def = TOWERS[shot.type];
+  if (def.splash) {
+    for (const e of state.enemies)
+      if (Math.hypot(e.x - shot.tx, e.y - shot.ty) <= def.splash) hurt(e, shot.damage);
+    state.effects.push({ x: shot.tx, y: shot.ty, ring: def.splash, life: .25, max: .25 });
+  } else if (!shot.target.dead) {
+    if (def.slow) { shot.target.slow = def.slow; shot.target.slowLeft = def.slowTime; }
+    hurt(shot.target, shot.damage, def.pierce);
+  }
+}
+
+function update(dt) {
+  if (state.over) return;
+
+  if (state.queue.length) {
+    state.spawnTimer -= dt;
+    if (state.spawnTimer <= 0) {
+      const next = state.queue.shift();
+      spawn(next.type);
+      state.spawnTimer = next.gap;
+    }
+  }
+
+  for (const e of state.enemies) {
+    const def = ENEMIES[e.type];
+    let step = def.speed * dt * (e.slowLeft > 0 ? 1 - e.slow * (e.type === 'boss' ? .5 : 1) : 1);
+    e.slowLeft -= dt;
+    while (step > 0 && e.next < path.length) {
+      const p = path[e.next], dist = Math.hypot(p.x - e.x, p.y - e.y);
+      const move = Math.min(step, dist);
+      if (dist > 0) { e.x += (p.x - e.x) / dist * move; e.y += (p.y - e.y) / dist * move; }
+      step -= move; e.travelled += move;
+      if (move === dist) e.next++;
+    }
+    if (e.next >= path.length) {
+      e.dead = true;
+      state.lives = Math.max(0, state.lives - def.leak);
+      state.resolved++;
+    }
+  }
+  state.enemies = state.enemies.filter(e => !e.dead);
+
+  if (state.lives <= 0) return finish(false);
+
+  for (const t of state.towers) {
+    t.cooldown -= dt;
+    // Цель — враг в радиусе, ушедший дальше всех по тропе.
+    let target = null;
+    for (const e of state.enemies)
+      if (Math.hypot(e.x - t.x, e.y - t.y) <= TOWERS[t.type].range && (!target || e.travelled > target.travelled)) target = e;
+    if (!target) continue;
+    t.angle = Math.atan2(target.y - t.y, target.x - t.x);
+    if (t.cooldown > 0) continue;
+    t.cooldown = 1 / rateOf(t);
+    state.shots.push({ type: t.type, x: t.x, y: t.y, tx: target.x, ty: target.y, target, damage: damageOf(t), done: false });
+  }
+
+  for (const s of state.shots) {
+    if (!s.target.dead) { s.tx = s.target.x; s.ty = s.target.y; }
+    const dist = Math.hypot(s.tx - s.x, s.ty - s.y);
+    const step = (s.type === 'sniper' ? 1100 : 520) * dt;
+    if (dist <= step) { impact(s); s.done = true; }
+    else { s.x += (s.tx - s.x) / dist * step; s.y += (s.ty - s.y) / dist * step; }
+  }
+  state.shots = state.shots.filter(s => !s.done);
+  state.enemies = state.enemies.filter(e => !e.dead);
+
+  for (const f of state.effects) f.life -= dt;
+  state.effects = state.effects.filter(f => f.life > 0);
+
+  if (state.active && !state.queue.length && !state.enemies.length) {
+    state.active = false;
+    state.shots = [];
+    state.effects = [];
+    if (state.wave >= WAVES.length) return finish(true);
+    state.gold += 25 + state.wave * 5;
+  }
+}
+
+function finish(win) {
+  state.over = win ? 'win' : 'lose';
+  state.active = false;
+  $('overTitle').textContent = win ? '🏆 Победа!' : 'Застава пала';
+  $('overText').textContent = win
+    ? `Все ${WAVES.length} волн отбиты. Осталось жизней: ${state.lives}. Убито врагов: ${state.kills}.`
+    : `Вы продержались до волны ${state.wave} из ${WAVES.length}. Убито врагов: ${state.kills}.`;
+  $('overlay').hidden = false;
+  updateUI();
+}
+
+/* ---------- Отрисовка ---------- */
+function circle(x, y, r, fill) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = fill; ctx.fill();
+}
+
+function rangeRing(x, y, r, ok) {
+  circle(x, y, r, ok ? 'rgba(255,255,255,.12)' : 'rgba(239,111,108,.18)');
+  ctx.strokeStyle = ok ? 'rgba(255,255,255,.5)' : 'rgba(239,111,108,.8)';
+  ctx.lineWidth = 1; ctx.stroke();
+}
+
+function drawTower(x, y, type, angle) {
+  circle(x, y, 19, '#2a332c');
+  circle(x, y, 15, TOWERS[type].color);
+  ctx.save(); ctx.translate(x, y); ctx.rotate(angle);
+  ctx.fillStyle = '#1b211d';
+  if (type === 'archer') ctx.fillRect(0, -2, 20, 4);
+  else if (type === 'cannon') ctx.fillRect(0, -6, 21, 12);
+  else if (type === 'sniper') ctx.fillRect(0, -2.5, 28, 5);
+  else { ctx.fillRect(0, -4, 15, 8); circle(17, 0, 5, '#e8fbff'); }
+  ctx.restore();
+  circle(x, y, 5, '#1b211d');
+}
+
+function draw() {
+  for (let r = 0; r < ROWS; r++)
+    for (let c = 0; c < COLS; c++) {
+      ctx.fillStyle = (c + r) % 2 ? '#3f6b46' : '#43714a';
+      ctx.fillRect(c * TILE, r * TILE, TILE, TILE);
+    }
+  ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+  for (const [width, color] of [[TILE, '#8a7150'], [TILE - 8, '#c4a674']]) {
+    ctx.beginPath();
+    path.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
+    ctx.lineWidth = width; ctx.strokeStyle = color; ctx.stroke();
+  }
+  ctx.font = 'bold 15px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#4a3a22';
+  ctx.fillText('▶', 22, path[0].y);
+  ctx.fillText('🏰', W - 22, path[path.length - 1].y);
+
+  const sel = state.selected;
+  if (sel) rangeRing(sel.x, sel.y, TOWERS[sel.type].range, true);
+
+  for (const t of state.towers) {
+    drawTower(t.x, t.y, t.type, t.angle);
+    // Точки улучшений: красные — урон, жёлтые — скорость.
+    for (let i = 0; i < t.dmgLvl; i++) circle(t.x - 18 + i * 6, t.y + 20, 2.5, '#ff6b5e');
+    for (let i = 0; i < t.rateLvl; i++) circle(t.x + 18 - i * 6, t.y + 20, 2.5, '#ffe066');
+    if (t === sel) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.strokeRect(t.c * TILE + 2, t.r * TILE + 2, TILE - 4, TILE - 4); }
+  }
+
+  for (const e of state.enemies) {
+    const def = ENEMIES[e.type];
+    if (e.slowLeft > 0) circle(e.x, e.y, def.size + 4, 'rgba(127,211,247,.6)');
+    circle(e.x, e.y, def.size, '#1b211d');
+    circle(e.x, e.y, def.size - 2, def.color);
+    if (def.armor) { ctx.strokeStyle = '#e8edf5'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(e.x, e.y, def.size - 5, 0, Math.PI * 2); ctx.stroke(); }
+    const bw = def.size * 2.2;
+    ctx.fillStyle = '#1b211d'; ctx.fillRect(e.x - bw / 2, e.y - def.size - 8, bw, 4);
+    ctx.fillStyle = '#7ccf7a'; ctx.fillRect(e.x - bw / 2, e.y - def.size - 8, bw * Math.max(0, e.hp / e.maxHp), 4);
+  }
+
+  for (const s of state.shots) circle(s.x, s.y, s.type === 'cannon' ? 6 : 3.5, s.type === 'cannon' ? '#222' : TOWERS[s.type].color);
+
+  for (const f of state.effects) {
+    ctx.globalAlpha = f.life / f.max;
+    if (f.ring) circle(f.x, f.y, f.ring * (1 - f.life / f.max * .5), 'rgba(255,190,80,.7)');
+    else { ctx.fillStyle = '#ffd75e'; ctx.fillText(f.text, f.x, f.y - 18 - (f.max - f.life) * 25); }
+    ctx.globalAlpha = 1;
+  }
+
+  if (hover && state.build && !state.over && !towerAt(hover.c, hover.r)) {
+    const def = TOWERS[state.build], x = (hover.c + .5) * TILE, y = (hover.r + .5) * TILE;
+    const ok = canBuild(hover.c, hover.r) && state.gold >= def.cost;
+    rangeRing(x, y, def.range, ok);
+    ctx.globalAlpha = .6; drawTower(x, y, state.build, -Math.PI / 2); ctx.globalAlpha = 1;
+  }
+
+  if (state.paused && !state.over) {
+    ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#fff'; ctx.font = 'bold 42px system-ui'; ctx.fillText('Пауза', W / 2, H / 2);
+  }
+}
+
+/* ---------- Интерфейс ---------- */
+const describeWave = i => WAVES[i].map(([type, n]) => `${ENEMIES[type].name} ×${n}`).join(', ');
+
+for (const [i, [key, def]] of Object.entries(TOWERS).entries()) {
+  const b = document.createElement('button');
+  b.className = 'tower-btn';
+  b.dataset.type = key;
+  b.innerHTML = `<span class="swatch" style="background:${def.color}"></span>
+    <span>${i + 1}. ${def.name}<small>${def.desc}</small><small>урон ${def.damage} · дальность ${def.range} · ${def.rate}/с</small></span>
+    <span class="price">${def.cost}</span>`;
+  b.onclick = () => pickBuild(key);
+  $('shop').append(b);
+}
+
+function pickBuild(type) {
+  state.build = type; state.selected = null;
+  updateUI();
+}
+
+// Панель перерисовывается только при изменении данных, иначе клики по кнопкам теряются.
+function updateUI() {
+  $('lives').textContent = state.lives;
+  $('gold').textContent = state.gold;
+  $('wave').textContent = `${state.wave}/${WAVES.length}`;
+  $('waveBar').style.width = (state.total ? state.resolved / state.total * 100 : 0) + '%';
+  $('waveCount').textContent = state.wave ? `${state.resolved}/${state.total} врагов` : '';
+  $('waveInfo').textContent = state.active
+    ? `Идёт волна ${state.wave}: ${describeWave(state.wave - 1)}`
+    : state.wave < WAVES.length ? `Далее: ${describeWave(state.wave)}` : 'Все волны отбиты';
+
+  const start = $('start');
+  start.disabled = state.active || !!state.over;
+  start.textContent = state.active ? 'Волна идёт…' : `Начать волну ${Math.min(state.wave + 1, WAVES.length)} (пробел)`;
+  $('pause').textContent = state.paused ? 'Продолжить (P)' : 'Пауза (P)';
+  $('speed').textContent = `Скорость ×${state.speed}`;
+
+  for (const b of $('shop').children) {
+    b.classList.toggle('active', !state.selected && state.build === b.dataset.type);
+    b.style.opacity = state.gold >= TOWERS[b.dataset.type].cost ? 1 : .55;
+  }
+
+  const t = state.selected;
+  const key = t ? [t.c, t.r, t.dmgLvl, t.rateLvl, state.gold, state.over].join() : 'none';
+  if (key === uiKey) return;
+  uiKey = key;
+  const info = $('info');
+  if (!t) {
+    info.innerHTML = '<p class="hint">Выберите башню и кликните по траве. Клик по построенной башне открывает улучшения и продажу. Esc — отмена.</p>';
+    return;
+  }
+  const def = TOWERS[t.type];
+  const button = (lvlKey, label, from, to) => t[lvlKey] >= MAX_LEVEL
+    ? `<button disabled>${label}: максимум (${from})</button>`
+    : `<button data-up="${lvlKey}" ${state.gold < upgradeCost(t, lvlKey) || state.over ? 'disabled' : ''}>${label} ${from} → ${to} · <span class="price">${upgradeCost(t, lvlKey)}</span></button>`;
+  info.innerHTML = `<h2>${def.name} · дальность ${def.range}</h2><div class="actions">
+    ${button('dmgLvl', `Урон ${t.dmgLvl}/${MAX_LEVEL}:`, Math.round(damageOf(t)), Math.round(damageOf({ ...t, dmgLvl: t.dmgLvl + 1 })))}
+    ${button('rateLvl', `Темп ${t.rateLvl}/${MAX_LEVEL}:`, rateOf(t).toFixed(2), rateOf({ ...t, rateLvl: t.rateLvl + 1 }).toFixed(2))}
+    <button data-sell>Продать за <span class="price">${sellValue(t)}</span></button></div>`;
+}
+
+$('info').addEventListener('click', ev => {
+  const b = ev.target.closest('button');
+  if (!b || !state.selected) return;
+  if (b.dataset.up) upgrade(state.selected, b.dataset.up);
+  else if ('sell' in b.dataset) sell(state.selected);
+  updateUI();
+});
+
+function cellFrom(ev) {
+  const rect = canvas.getBoundingClientRect();
+  return {
+    c: Math.floor((ev.clientX - rect.left) / rect.width * COLS),
+    r: Math.floor((ev.clientY - rect.top) / rect.height * ROWS),
+  };
+}
+canvas.addEventListener('pointermove', ev => { if (ev.pointerType === 'mouse') hover = cellFrom(ev); });
+canvas.addEventListener('pointerleave', () => hover = null);
+canvas.addEventListener('click', ev => {
+  if (state.over) return;
+  const { c, r } = cellFrom(ev);
+  const t = towerAt(c, r);
+  if (t) state.selected = t;
+  else if (state.selected) state.selected = null;
+  else if (state.build) build(c, r, state.build);
+  updateUI();
+});
+
+function togglePause() { if (!state.over) { state.paused = !state.paused; updateUI(); } }
+$('start').onclick = () => { startWave(); updateUI(); };
+$('pause').onclick = togglePause;
+$('speed').onclick = () => { state.speed = state.speed % 3 + 1; updateUI(); };
+$('restart').onclick = newGame;
+
+addEventListener('keydown', ev => {
+  if (ev.repeat || ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const type = Object.keys(TOWERS)[Number(ev.key) - 1];
+  if (type) pickBuild(type);
+  else if (ev.code === 'Space') { ev.preventDefault(); startWave(); updateUI(); }
+  else if (ev.code === 'KeyP') togglePause();
+  else if (ev.key === 'Escape') { state.selected = null; state.build = null; updateUI(); }
+});
+
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, .05);
+  last = now;
+  if (!state.paused) for (let i = 0; i < state.speed; i++) update(dt);
+  draw();
+  updateUI();
+  requestAnimationFrame(frame);
+}
+newGame();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
